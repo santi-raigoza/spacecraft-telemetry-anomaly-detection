@@ -1,3 +1,7 @@
 archive/
 .DS_Store
 docs/
+models/
+.venv/
+__pycache__/
+.ipynb_checkpoints/
