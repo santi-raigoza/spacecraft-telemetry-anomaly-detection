@@ -1,11 +1,13 @@
 """Mission-control replay dashboard. Run: uv run python dashboard/app.py"""
+import numpy as np
 from dash import ALL, Dash, Input, Output, State, callback, ctx, dcc, html, no_update
 
 from tad.data import load_labels
 from fetch_models import MODELS
 from figures import gauge_figure, score_figure, telemetry_figure
 from tad.metrics import alert_segments
-from tad.replay import WARN_FRAC, advance, alert_log, channel_catalog, channel_groups, prepare_channel, status_at
+from tad.replay import (WARN_FRAC, advance, alert_log, channel_catalog, channel_groups,
+                        prepare_channel, running_metrics, status_at)
 
 LABELS = load_labels()
 CATALOG = channel_catalog(LABELS)
@@ -185,11 +187,67 @@ playback = html.Div(id="playback", className="playback", children=[
     dcc.Interval(id="tick", interval=TICK_MS, disabled=True),
 ])
 
+def pct(x):
+    return "—" if np.isnan(x) else f"{x:.0%}"
+
+
+def kpi_values(m):
+    """Footer text for running_metrics output: three ratios, the event counts, latency."""
+    latency = m["mean_latency"]
+    return [pct(m["precision"]), pct(m["recall"]), pct(m["f05"]),
+            str(m["tp"]), str(m["fp"]), str(m["fn"]),
+            "—" if np.isnan(latency) else f"{latency:.0f}"]
+
+
+def selected_metrics(chan, cursor):
+    d = LOADED[chan]
+    i = min(cursor, len(d["score"]) - 1)
+    return running_metrics(d["alerts"], d["sequences"], d["classes"], d["y"], i)
+
+
+KPI_IDS = ["kpi-precision", "kpi-recall", "kpi-f05", "kpi-tp", "kpi-fp", "kpi-fn", "kpi-latency"]
+START_KPIS = kpi_values(selected_metrics(CHANNEL, START["cursor"]))
+
+
+def kpi(name, i, title):
+    return html.Div(className="kpi", title=title, children=[
+        html.Span(START_KPIS[i], id=KPI_IDS[i], className="kpi-value"),
+        html.Span(name, className="label"),
+    ])
+
+
+COUNTS = ["tp", "fp", "fn"]
+
+
+def count_classes(values):
+    """Counts take their colour only once nonzero."""
+    return [f"kpi-count {k}" + (" hit" if v != "0" else "") for k, v in zip(COUNTS, values[3:6])]
+
+
+def count(name, i, cls, title):
+    return html.Div(id=f"kpi-count-{cls}", className=count_classes(START_KPIS)[i - 3], title=title,
+                    children=[
+        html.Span(name, className="label"),
+        html.Span(START_KPIS[i], id=KPI_IDS[i], className="kpi-count-value"),
+    ])
+
+
 footer = html.Footer(className="footbar", children=[
     html.Div(id="kpis", className="kpis", children=[
-        html.Div([html.Span("—", className="kpi-value"), html.Span("Precision", className="label")]),
-        html.Div([html.Span("—", className="kpi-value"), html.Span("Recall", className="label")]),
-        html.Div([html.Span("—", className="kpi-value"), html.Span("F0.5", className="label")]),
+        kpi("Precision", 0, "Alert runs that hit a labelled event, so far"),
+        kpi("Recall", 1, "Labelled events started so far that were detected"),
+        kpi("F0.5", 2, "Event F-score weighting precision twice as much as recall"),
+        html.Div(className="kpi-side", children=[
+            html.Div(className="kpi-counts", children=[
+                count("TP", 3, "tp", "Detected events"),
+                count("FP", 4, "fp", "Alert runs touching no labelled event"),
+                count("FN", 5, "fn", "Labelled events not (yet) detected"),
+            ]),
+            html.Div(className="kpi-latency", title="Mean steps from event start to first alert",
+                     children=[html.Span("Mean latency", className="label"),
+                               html.Span(START_KPIS[6], id=KPI_IDS[6], className="kpi-count-value"),
+                               html.Span("steps", className="label")]),
+        ]),
     ]),
     playback,
     html.Div(className="clock", children=[
@@ -314,6 +372,18 @@ def update_craft_status(state, chan):
     d = LOADED[chan]
     status = status_at(d["score"], d["threshold"], min(state["cursor"], len(d["score"]) - 1))
     return (f"craft-stage status-{status}", f"craft-badge status-{status}", STATUS_WORDS[status])
+
+
+@callback(
+    [Output(k, "children") for k in KPI_IDS],
+    [Output(f"kpi-count-{k}", "className") for k in COUNTS],
+    Input("playback-state", "data"),
+    Input("selected", "data"),
+)
+def update_kpis(state, chan):
+    """Model performance of the selected channel over steps 0..cursor."""
+    values = kpi_values(selected_metrics(chan, state["cursor"]))
+    return values + count_classes(values)
 
 
 def alert_row(r):

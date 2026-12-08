@@ -540,9 +540,10 @@ button.chan-tile:hover { border-color: var(--muted); }
   gap: 28px;
 }
 
-.kpis > div {
+.kpi {
   display: flex;
   flex-direction: column;
+  min-width: 3.6em;
 }
 
 .kpi-value {
@@ -550,6 +551,37 @@ button.chan-tile:hover { border-color: var(--muted); }
   font-weight: 600;
   line-height: 1.1;
 }
+
+.kpi-side {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 6px;
+  padding-left: 24px;
+  border-left: 1px solid var(--line);
+}
+
+.kpi-counts {
+  display: flex;
+  gap: 14px;
+}
+
+.kpi-count,
+.kpi-latency {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.kpi-count-value {
+  font-size: 1.05rem;
+  font-weight: 600;
+  min-width: 1.2em;
+}
+
+.kpi-count.tp.hit .kpi-count-value { color: var(--ok); }
+.kpi-count.fp.hit .kpi-count-value { color: var(--alert); }
+.kpi-count.fn.hit .kpi-count-value { color: var(--warn); }
 
 /* Playback: play/pause, speed, scrub track with event lanes */
 .playback {
