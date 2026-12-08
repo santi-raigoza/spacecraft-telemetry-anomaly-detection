@@ -1,9 +1,10 @@
 import numpy as np
 import pytest
 
-from tad.data import ARCHIVE, load_labels
+from tad.data import ARCHIVE, label_mask, load_labels
 from tad.metrics import event_metrics
-from tad.replay import MODEL_DIR, alerts_until, channel_catalog, prepare_channel, status_at
+from tad.replay import (MODEL_DIR, alerts_until, channel_catalog, f_beta, prepare_channel,
+                        running_metrics, status_at)
 
 
 def test_status_at_levels():
@@ -19,6 +20,44 @@ def test_alerts_until_cuts_runs_at_step():
     rows = alerts_until(alerts, score, 6)
     assert [(r["start"], r["end"], r["ongoing"]) for r in rows] == [(1, 3, False), (5, 6, True)]
     assert rows[0]["peak"] == 9.0
+
+
+def test_f_beta():
+    assert np.isclose(f_beta(1.0, 1.0), 1.0)
+    assert np.isclose(f_beta(1.0, 0.5), 1.25 * 0.5 / (0.25 + 0.5))
+    assert f_beta(0.0, 0.0) == 0.0
+    assert np.isnan(f_beta(np.nan, 1.0))
+
+
+def test_running_metrics_only_counts_started_events():
+    n = 30
+    sequences, classes = [(5, 9), (20, 24)], ["point", "contextual"]
+    y = label_mask(n, sequences)
+    alerts = np.zeros(n, dtype=bool)
+    alerts[1] = True      # false positive before any event
+    alerts[7:9] = True    # hits event 1, latency 2
+
+    m = running_metrics(alerts, sequences, classes, y, 3)
+    assert (m["tp"], m["fp"], m["fn"]) == (0, 1, 0)
+    assert m["precision"] == 0.0 and np.isnan(m["recall"])
+
+    m = running_metrics(alerts, sequences, classes, y, 6)
+    assert (m["tp"], m["fp"], m["fn"]) == (0, 1, 1)  # event 1 started, not yet hit
+
+    m = running_metrics(alerts, sequences, classes, y, 15)
+    assert (m["tp"], m["fp"], m["fn"]) == (1, 1, 0)  # event 2 not started yet
+    assert m["mean_latency"] == 2.0
+
+    m = running_metrics(alerts, sequences, classes, y, n - 1)
+    assert (m["tp"], m["fp"], m["fn"]) == (1, 1, 1)
+    assert np.isclose(m["f05"], f_beta(0.5, 0.5))
+
+
+def test_running_metrics_empty_start():
+    y = np.zeros(10, dtype=bool)
+    m = running_metrics(np.zeros(10, dtype=bool), [(5, 8)], ["point"], y, 2)
+    assert (m["tp"], m["fp"], m["fn"]) == (0, 0, 0)
+    assert np.isnan(m["precision"]) and np.isnan(m["recall"]) and np.isnan(m["f05"])
 
 
 P1_MODEL = MODEL_DIR / "P-1_summary_kmeans.joblib"
@@ -38,3 +77,12 @@ def test_p1_scores_match_saved_metrics():
     events, m = event_metrics(d["alerts"], d["sequences"], d["classes"], d["y"])
     assert (m["tp"], m["fp"], m["fn"]) == (saved["tp"], saved["fp"], saved["fn"])
     assert events.latency.mean() == saved["mean_latency"]
+
+
+@needs_p1
+def test_p1_running_metrics_at_end_match_saved():
+    d = prepare_channel("P-1", load_labels(), P1_MODEL)
+    saved = d["bundle"]["metrics"]
+    m = running_metrics(d["alerts"], d["sequences"], d["classes"], d["y"], len(d["signal"]) - 1)
+    assert (m["tp"], m["fp"], m["fn"]) == (saved["tp"], saved["fp"], saved["fn"])
+    assert m["mean_latency"] == saved["mean_latency"]

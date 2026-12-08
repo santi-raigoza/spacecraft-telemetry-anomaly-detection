@@ -7,7 +7,7 @@ import pandas as pd
 
 from tad.data import ARCHIVE, label_mask, load_channel
 from tad.features import FEATURE_SETS
-from tad.metrics import alert_segments
+from tad.metrics import alert_segments, event_metrics
 from tad.windows import full_length
 
 MODEL_DIR = ARCHIVE.parent / "models"
@@ -65,3 +65,34 @@ def alerts_until(alerts, score, i):
         rows.append({"start": int(s), "end": int(e), "ongoing": bool(e == i),
                      "peak": float(np.nanmax(score[s:e + 1]))})
     return rows
+
+
+def f_beta(precision, recall, beta=0.5):
+    """F-beta; NaN if either input is NaN, 0 if both are 0."""
+    if np.isnan(precision) or np.isnan(recall):
+        return np.nan
+    b2 = beta ** 2
+    denom = b2 * precision + recall
+    return (1 + b2) * precision * recall / denom if denom else 0.0
+
+
+def running_metrics(alerts, sequences, classes, y, i):
+    """Event metrics over steps 0..i, counting only labeled events that have started.
+
+    Precision is NaN before any alert or hit, recall NaN before any event starts.
+    """
+    n = i + 1
+    started = [((s, min(e, i)), c) for (s, e), c in zip(sequences, classes) if s <= i]
+    if started:
+        seqs, cls = zip(*started)
+        events, m = event_metrics(alerts[:n], list(seqs), list(cls), y[:n])
+        tp, fp, fn = m["tp"], m["fp"], m["fn"]
+        latency = float(events.latency.mean())
+    else:
+        tp, fn = 0, 0
+        fp = sum(not y[s:e + 1].any() for s, e in alert_segments(alerts[:n]))
+        latency = np.nan
+    precision = tp / (tp + fp) if tp + fp else np.nan
+    recall = tp / (tp + fn) if tp + fn else np.nan
+    return {"tp": tp, "fp": fp, "fn": fn, "precision": precision, "recall": recall,
+            "f05": f_beta(precision, recall), "mean_latency": latency}
