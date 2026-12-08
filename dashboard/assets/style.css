@@ -326,7 +326,115 @@ html, body {
   line-height: 1.1;
 }
 
-.playback .empty { min-height: 56px; }
+/* Playback: play/pause, speed, scrub track with event lanes */
+.playback {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  min-width: 0;
+}
+
+.play-btn {
+  flex: none;
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--panel-raised);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.play-btn:hover { border-color: var(--accent); }
+
+.play-btn::before {  /* play triangle */
+  content: "";
+  margin-left: 3px;
+  border-style: solid;
+  border-width: 7px 0 7px 12px;
+  border-color: transparent transparent transparent currentColor;
+}
+
+.play-btn.playing::before {  /* pause bars */
+  margin-left: 0;
+  width: 4px;
+  height: 14px;
+  border: none;
+  border-left: 4px solid currentColor;
+  border-right: 4px solid currentColor;
+  box-sizing: content-box;
+}
+
+.speeds {
+  flex: none;
+  display: flex;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  overflow: hidden;
+}
+
+.speed-btn {
+  padding: 6px 10px;
+  border: none;
+  border-right: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 0.85rem;
+  cursor: pointer;
+}
+
+.speed-btn:last-child { border-right: none; }
+.speed-btn:hover { color: var(--text); }
+.speed-btn.active { background: var(--accent); color: #fff; }
+
+.scrub {
+  flex: 1;
+  min-width: 160px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Lanes are inset by half the slider thumb (16px), the span its centre travels. */
+.track {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 0 8px;
+}
+
+.track-lane {
+  position: relative;
+  height: 6px;
+  border-radius: 2px;
+  background: var(--panel-raised);
+}
+
+.track-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  min-width: 2px;
+  border-radius: 1px;
+}
+
+.label-lane .track-band { background: rgba(232, 179, 57, 0.75); }
+.alert-lane .track-band { background: var(--alert); }
+
+.scrub-slider {
+  --Dash-Fill-Interactive-Strong: var(--accent);
+  --Dash-Fill-Inverse-Strong: var(--text);
+  --Dash-Fill-Disabled: var(--panel-raised);
+  --Dash-Shading-Weak: rgba(0, 0, 0, 0.4);
+}
+
+.scrub-slider .dash-slider-root { padding: 6px 0; }
+.scrub-slider .dash-slider-thumb { border-color: var(--bg); }
+
 
 .clock {
   display: flex;

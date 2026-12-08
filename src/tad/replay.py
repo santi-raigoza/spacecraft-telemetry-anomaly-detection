@@ -67,6 +67,28 @@ def alerts_until(alerts, score, i):
     return rows
 
 
+def advance(state, event, n, value=None):
+    """Playback state {cursor, playing, speed} after an event over n steps.
+
+    'tick' moves a playing cursor by speed and pauses at the last step; 'toggle' plays or
+    pauses, restarting from 0 at the end; 'seek' and 'speed' set the cursor or speed to value.
+    """
+    cursor, playing, speed = state["cursor"], state["playing"], state["speed"]
+    last = n - 1
+    if event == "tick" and playing:
+        cursor = min(cursor + speed, last)
+        playing = cursor < last
+    elif event == "toggle":
+        if not playing and cursor >= last:
+            cursor = 0
+        playing = not playing
+    elif event == "seek":
+        cursor = int(min(max(value, 0), last))
+    elif event == "speed":
+        speed = int(value)
+    return {"cursor": cursor, "playing": playing, "speed": speed}
+
+
 def f_beta(precision, recall, beta=0.5):
     """F-beta; NaN if either input is NaN, 0 if both are 0."""
     if np.isnan(precision) or np.isnan(recall):

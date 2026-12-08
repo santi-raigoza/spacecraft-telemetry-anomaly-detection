@@ -1,14 +1,21 @@
 """Mission-control replay dashboard. Run: uv run python dashboard/app.py"""
-from dash import Dash, html
+from dash import ALL, Dash, Input, Output, State, callback, ctx, dcc, html
 
 from tad.data import load_labels
-from tad.replay import channel_catalog
+from tad.metrics import alert_segments
+from tad.replay import advance, channel_catalog, prepare_channel
 
 LABELS = load_labels()
 CATALOG = channel_catalog(LABELS)
 LIVE = CATALOG[CATALOG.model_path.notna()]
 CHANNEL = LIVE.index[0]
 MISSION = LIVE.loc[CHANNEL, "spacecraft"]
+DATA = prepare_channel(CHANNEL, LABELS, LIVE.loc[CHANNEL, "model_path"])
+N = len(DATA["signal"])
+
+SPEEDS = [1, 5, 20, 50]  # steps per tick
+TICK_MS = 200
+START = {"cursor": 0, "playing": False, "speed": SPEEDS[0]}
 
 FONTS = "https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&display=swap"
 
@@ -79,16 +86,50 @@ score = panel("Anomaly score", html.Div(className="score-body", children=[
 alert_log = panel("Alert log", html.Div(id="alert-log", className="alert-log",
                                         children=empty("No alerts yet")), cls="alerts")
 
+def clock_text(cursor):
+    return f"T+ {cursor:05d}"
+
+
+def track_lane(segments, cls):
+    """Event bands on the scrub track, placed where the slider puts those steps."""
+    bands = []
+    for s, e in segments:
+        left, width = 100 * s / (N - 1), 100 * (e - s) / (N - 1)
+        bands.append(html.Span(className="track-band", title=f"{s}–{e}",
+                               style={"left": f"{left:.3f}%", "width": f"{width:.3f}%"}))
+    return html.Div(bands, className=f"track-lane {cls}")
+
+
+playback = html.Div(id="playback", className="playback", children=[
+    html.Button(id="play", className="play-btn", title="Play", n_clicks=0),
+    html.Div(className="speeds", role="group", title="Playback speed", children=[
+        html.Button(f"{x}×", id={"type": "speed", "value": x}, n_clicks=0,
+                    className="speed-btn active" if x == START["speed"] else "speed-btn")
+        for x in SPEEDS
+    ]),
+    html.Div(className="scrub", children=[
+        html.Div(className="track", children=[
+            track_lane(sorted(DATA["sequences"]), "label-lane"),
+            track_lane(alert_segments(DATA["alerts"]), "alert-lane"),
+        ]),
+        dcc.Slider(id="scrub", min=0, max=N - 1, step=1, value=START["cursor"], marks=None,
+                   updatemode="drag", allow_direct_input=False, className="scrub-slider"),
+    ]),
+    dcc.Store(id="playback-state", data=START),
+    dcc.Interval(id="tick", interval=TICK_MS, disabled=True),
+])
+
 footer = html.Footer(className="footbar", children=[
     html.Div(id="kpis", className="kpis", children=[
         html.Div([html.Span("—", className="kpi-value"), html.Span("Precision", className="label")]),
         html.Div([html.Span("—", className="kpi-value"), html.Span("Recall", className="label")]),
         html.Div([html.Span("—", className="kpi-value"), html.Span("F0.5", className="label")]),
     ]),
-    html.Div(id="playback", className="playback", children=empty("Playback controls")),
+    playback,
     html.Div(className="clock", children=[
         html.Span("Mission step", className="label"),
-        html.Span("T+ 00000", id="clock", className="clock-value"),
+        html.Span(clock_text(START["cursor"]), id="clock", className="clock-value"),
+        html.Span(f"of {N - 1:05d}", className="label"),
     ]),
 ])
 
@@ -97,6 +138,38 @@ app.layout = html.Div(className="shell", children=[
     html.Main(className="grid", children=[craft, telemetry, status_grid, score, alert_log]),
     footer,
 ])
+
+@callback(
+    Output("playback-state", "data"),
+    Output("scrub", "value"),
+    Output("clock", "children"),
+    Output("play", "className"),
+    Output("play", "title"),
+    Output("tick", "disabled"),
+    Output({"type": "speed", "value": ALL}, "className"),
+    Input("tick", "n_intervals"),
+    Input("play", "n_clicks"),
+    Input({"type": "speed", "value": ALL}, "n_clicks"),
+    Input("scrub", "value"),
+    State("playback-state", "data"),
+)
+def playback_engine(_tick, _play, _speeds, scrub, state):
+    """The one owner of the cursor: every panel reads playback-state, never the slider."""
+    trigger = ctx.triggered_id
+    if trigger == "tick":
+        state = advance(state, "tick", N)
+    elif trigger == "play":
+        state = advance(state, "toggle", N)
+    elif trigger == "scrub":
+        state = advance(state, "seek", N, value=scrub)
+    elif isinstance(trigger, dict):
+        state = advance(state, "speed", N, value=trigger["value"])
+    playing = state["playing"]
+    return (state, state["cursor"], clock_text(state["cursor"]),
+            "play-btn playing" if playing else "play-btn", "Pause" if playing else "Play",
+            not playing,
+            ["speed-btn active" if x == state["speed"] else "speed-btn" for x in SPEEDS])
+
 
 if __name__ == "__main__":
     app.run(debug=True, dev_tools_ui=False)

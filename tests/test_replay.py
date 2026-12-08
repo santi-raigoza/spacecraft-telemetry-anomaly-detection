@@ -3,8 +3,8 @@ import pytest
 
 from tad.data import ARCHIVE, label_mask, load_labels
 from tad.metrics import event_metrics
-from tad.replay import (MODEL_DIR, alerts_until, channel_catalog, f_beta, prepare_channel,
-                        running_metrics, status_at)
+from tad.replay import (MODEL_DIR, advance, alerts_until, channel_catalog, f_beta,
+                        prepare_channel, running_metrics, status_at)
 
 
 def test_status_at_levels():
@@ -20,6 +20,35 @@ def test_alerts_until_cuts_runs_at_step():
     rows = alerts_until(alerts, score, 6)
     assert [(r["start"], r["end"], r["ongoing"]) for r in rows] == [(1, 3, False), (5, 6, True)]
     assert rows[0]["peak"] == 9.0
+
+
+def test_advance_tick_moves_by_speed_and_stops_at_end():
+    state = {"cursor": 0, "playing": True, "speed": 5}
+    state = advance(state, "tick", n=12)
+    assert state == {"cursor": 5, "playing": True, "speed": 5}
+    state = advance(advance(state, "tick", n=12), "tick", n=12)
+    assert state == {"cursor": 11, "playing": False, "speed": 5}
+
+
+def test_advance_tick_ignored_when_paused():
+    state = {"cursor": 3, "playing": False, "speed": 5}
+    assert advance(state, "tick", n=12) == state
+
+
+def test_advance_toggle_restarts_at_end():
+    state = advance({"cursor": 4, "playing": False, "speed": 1}, "toggle", n=12)
+    assert state == {"cursor": 4, "playing": True, "speed": 1}
+    assert advance(state, "toggle", n=12)["playing"] is False
+    state = advance({"cursor": 11, "playing": False, "speed": 1}, "toggle", n=12)
+    assert state == {"cursor": 0, "playing": True, "speed": 1}
+
+
+def test_advance_seek_and_speed():
+    state = {"cursor": 4, "playing": True, "speed": 1}
+    assert advance(state, "seek", n=12, value=8)["cursor"] == 8
+    assert advance(state, "seek", n=12, value=99)["cursor"] == 11
+    assert advance(state, "seek", n=12, value=-3)["cursor"] == 0
+    assert advance(state, "speed", n=12, value=20) == {"cursor": 4, "playing": True, "speed": 20}
 
 
 def test_f_beta():
