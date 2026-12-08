@@ -87,3 +87,13 @@ class AEDetector:
             Xt = torch.from_numpy(np.asarray(X, dtype=np.float32))
             return ((self.net(Xt) - Xt) ** 2).mean(dim=1).numpy()
 
+
+class RunLengthDetector:
+    """Rule baseline: score = `current_flat` of unstandardized `summary` features."""
+    name = "runlength"
+    def __init__(self, column=4):
+        self.column = column
+    def fit(self, X, X_val=None):
+        return self
+    def score(self, X):
+        return np.asarray(X)[:, self.column].astype(float)
