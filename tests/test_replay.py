@@ -5,8 +5,8 @@ from tad.data import ARCHIVE, label_mask, load_labels
 from tad.metrics import event_metrics
 from tad.replay import (MODEL_DIR, advance, alert_log, alerts_until, channel_catalog,
                         channel_groups,
-                        clip_segments, f_beta, overall_status, prepare_channel, running_metrics,
-                        status_at, view_window)
+                        clip_segments, f_beta, injection_results, overall_status, prepare_channel,
+                        running_metrics, status_at, view_window, with_injections)
 
 
 def test_status_at_levels():
@@ -169,3 +169,52 @@ def test_p1_running_metrics_at_end_match_saved():
     m = running_metrics(d["alerts"], d["sequences"], d["classes"], d["y"], len(d["signal"]) - 1)
     assert (m["tp"], m["fp"], m["fn"]) == (saved["tp"], saved["fp"], saved["fn"])
     assert m["mean_latency"] == saved["mean_latency"]
+
+
+def test_injection_results_move_through_statuses():
+    alerts = np.zeros(40, dtype=bool)
+    alerts[12:15] = True
+    data = {"alerts": alerts}
+    caught = {"id": 1, "kind": "flatline", "start": 10, "duration": 5}
+    missed = {"id": 2, "kind": "spike", "start": 30, "duration": 3}
+    status = lambda c: [(r["status"], r["latency"]) for r in injection_results(data, [caught, missed], c)]
+    assert status(5) == [("pending", None), ("pending", None)]
+    assert status(11) == [("watching", None), ("pending", None)]
+    assert status(12) == [("detected", 2), ("pending", None)]
+    assert status(31) == [("detected", 2), ("watching", None)]
+    assert status(32) == [("detected", 2), ("missed", None)]
+    rows = injection_results(data, [caught], 39)
+    assert (rows[0]["id"], rows[0]["kind"], rows[0]["start"], rows[0]["end"]) == (1, "flatline", 10, 14)
+
+
+def test_injection_results_clamp_cursor_and_skip_injections_past_end():
+    data = {"alerts": np.zeros(10, dtype=bool)}
+    late = {"id": 1, "kind": "spike", "start": 10, "duration": 3}
+    tail = {"id": 2, "kind": "spike", "start": 8, "duration": 5}
+    assert [r["id"] for r in injection_results(data, [late, tail], 99)] == [2]
+    assert injection_results(data, [tail], 99)[0]["status"] == "missed"
+
+
+@needs_p1
+def test_with_no_injections_returns_base_data():
+    d = prepare_channel("P-1", load_labels(), P1_MODEL)
+    assert with_injections(d, []) is d
+
+
+@needs_p1
+def test_p1_injected_flatline_is_detected_and_counted():
+    d = prepare_channel("P-1", load_labels(), P1_MODEL)
+    flat = {"id": 1, "kind": "flatline", "start": 6000, "duration": 150, "magnitude": None}
+    j = with_injections(d, [flat])
+    n = len(d["signal"])
+
+    assert np.array_equal(j["score"][:6000], d["score"][:6000], equal_nan=True)  # causal
+    assert not np.array_equal(j["signal"], d["signal"])
+    assert j["injected"] == [(6000, 6149)]
+    assert j["sequences"][-1] == (6000, 6149) and j["classes"][-1] == "injected"
+    assert j["y"][6000:6150].all() and not d["y"][6000:6150].any()
+
+    [r] = injection_results(j, [flat], n - 1)
+    assert r["status"] == "detected" and r["latency"] > 0
+    m = running_metrics(j["alerts"], j["sequences"], j["classes"], j["y"], n - 1)
+    assert (m["tp"], m["fp"], m["fn"]) == (4, 0, 0)

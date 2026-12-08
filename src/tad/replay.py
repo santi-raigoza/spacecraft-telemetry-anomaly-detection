@@ -7,6 +7,7 @@ import pandas as pd
 
 from tad.data import ARCHIVE, label_mask, load_channel
 from tad.features import FEATURE_SETS
+from tad.inject import apply_injections, injection_segments
 from tad.metrics import alert_segments, event_metrics
 from tad.windows import full_length
 
@@ -60,7 +61,39 @@ def prepare_channel(chan, labels, model_path, archive=ARCHIVE):
     return {"chan": chan, "spacecraft": labels.loc[chan, "spacecraft"], "signal": test,
             "score": score, "alerts": alerts, "threshold": float(bundle["threshold"]),
             "sequences": sequences, "classes": labels.loc[chan, "classes"],
-            "y": label_mask(len(test), sequences), "bundle": bundle}
+            "y": label_mask(len(test), sequences), "injected": [], "bundle": bundle}
+
+
+def with_injections(data, injections):
+    """`data` with injections applied, rescored, and added to the labels as "injected" events."""
+    if not injections:
+        return data
+    signal = apply_injections(data["signal"], injections)
+    score, alerts = score_channel(data["bundle"], signal)
+    injected = injection_segments(injections, len(signal))
+    sequences = list(data["sequences"]) + injected
+    return {**data, "signal": signal, "score": score, "alerts": alerts, "injected": injected,
+            "sequences": sequences, "classes": list(data["classes"]) + ["injected"] * len(injected),
+            "y": label_mask(len(signal), sequences)}
+
+
+def injection_results(data, injections, cursor):
+    """Each injection's status at the cursor: pending, watching, detected (with latency) or missed."""
+    alerts = data["alerts"]
+    i = min(cursor, len(alerts) - 1)
+    rows = []
+    for inj, (s, e) in zip([j for j in injections if j["start"] < len(alerts)],
+                           injection_segments(injections, len(alerts))):
+        hits = np.flatnonzero(alerts[s:min(e, i) + 1]) if s <= i else []
+        if s > i:
+            status = "pending"
+        elif len(hits):
+            status = "detected"
+        else:
+            status = "missed" if i >= e else "watching"
+        rows.append({"id": inj["id"], "kind": inj["kind"], "start": s, "end": e, "status": status,
+                     "latency": int(hits[0]) if len(hits) else None})
+    return rows
 
 
 def status_at(score, threshold, i, warn_frac=WARN_FRAC):
