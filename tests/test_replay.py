@@ -4,9 +4,9 @@ import pytest
 from tad.data import ARCHIVE, label_mask, load_labels
 from tad.metrics import event_metrics
 from tad.replay import (MODEL_DIR, advance, alert_log, alerts_until, channel_catalog,
-                        channel_groups,
-                        clip_segments, f_beta, injection_results, overall_status, prepare_channel,
-                        running_metrics, status_at, view_window, with_injections)
+                        channel_groups, clip_segments, f_beta, injection_results,
+                        labelled_sequences, overall_status, prepare_channel, running_metrics,
+                        status_at, view_window, with_injections)
 
 
 def test_status_at_levels():
@@ -213,6 +213,7 @@ def test_p1_injected_flatline_is_detected_and_counted():
     assert j["injected"] == [(6000, 6149)]
     assert j["sequences"][-1] == (6000, 6149) and j["classes"][-1] == "injected"
     assert j["y"][6000:6150].all() and not d["y"][6000:6150].any()
+    assert labelled_sequences(j) == labelled_sequences(d) == list(d["sequences"])
 
     [r] = injection_results(j, [flat], n - 1)
     assert r["status"] == "detected" and r["latency"] > 0

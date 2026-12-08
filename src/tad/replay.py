@@ -77,6 +77,11 @@ def with_injections(data, injections):
             "y": label_mask(len(signal), sequences)}
 
 
+def labelled_sequences(data):
+    """The real labelled events, without injected ones."""
+    return [seq for seq, c in zip(data["sequences"], data["classes"]) if c != "injected"]
+
+
 def injection_results(data, injections, cursor):
     """Each injection's status at the cursor: pending, watching, detected (with latency) or missed."""
     alerts = data["alerts"]

@@ -370,6 +370,50 @@ html, body {
 
 .swatch.original { height: 2px; background: var(--muted); }
 .swatch.injected { height: 2px; background: var(--inject); }
+.swatch.inject-band { background: rgba(169, 139, 255, 0.28); border: 1px solid rgba(169, 139, 255, 0.6); }
+
+.inject-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.inject-list .empty { min-height: 0; padding: 14px; }
+
+.inject-row {
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 8px 8px 12px;
+  border: 1px solid var(--line);
+  border-left: 3px solid var(--inject);
+  border-radius: var(--radius);
+  background: var(--panel-raised);
+  font-size: 0.9rem;
+}
+
+.inject-row .dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--inject);
+}
+
+.inject-steps { color: var(--muted); font-size: 0.85rem; }
+
+.inject-remove {
+  width: 26px;
+  height: 26px;
+  border: none;
+  border-radius: var(--radius);
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.inject-remove:hover { color: var(--text); background: var(--line); }
 
 .drawer-foot {
   display: flex;
@@ -928,6 +972,8 @@ button.chan-tile:hover { border-color: var(--muted); }
 
 .label-lane .track-band { background: rgba(232, 179, 57, 0.75); }
 .alert-lane .track-band { background: var(--alert); }
+.inject-lane .track-band { background: var(--inject); }
+.inject-lane:empty { display: none; }
 
 .scrub-slider {
   --Dash-Fill-Interactive-Strong: var(--accent);

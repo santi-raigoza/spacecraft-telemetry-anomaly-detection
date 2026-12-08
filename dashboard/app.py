@@ -12,6 +12,7 @@ from figures import gauge_figure, preview_figure, score_figure, telemetry_figure
 from tad.inject import KINDS, apply_injections, injection_segments
 from tad.metrics import alert_segments
 from tad.replay import (WARN_FRAC, advance, alert_log, channel_catalog, channel_groups,
+                        labelled_sequences,
                         channel_status, overall_status, prepare_channel, running_metrics,
                         with_injections)
 
@@ -137,6 +138,9 @@ telemetry = panel(
         html.Button([html.I(className="swatch label-band"), "Labelled anomaly"],
                     id="toggle-labels", className="legend-toggle on", n_clicks=0,
                     title="Hide labelled anomalies"),
+        html.Button([html.I(className="swatch inject-band"), "Injected"],
+                    id="toggle-injected", className="legend-toggle on", n_clicks=0,
+                    title="Hide injected anomalies"),
         html.Span([html.I(className="swatch alert-band"), "Model alert"]),
     ]),
 )
@@ -199,8 +203,9 @@ def track_bands(segments):
 
 
 def lanes(d):
-    """(label bands, alert bands) for a channel's scrub track."""
-    return track_bands(sorted(d["sequences"])), track_bands(alert_segments(d["alerts"]))
+    """(label, injected, alert) bands for a channel's scrub track."""
+    return (track_bands(sorted(labelled_sequences(d))), track_bands(sorted(d["injected"])),
+            track_bands(alert_segments(d["alerts"])))
 
 
 START_LANES = lanes(LOADED[CHANNEL])
@@ -216,7 +221,8 @@ playback = html.Div(id="playback", className="playback", children=[
     html.Div(className="scrub", children=[
         html.Div(className="track", children=[
             html.Div(START_LANES[0], id="label-lane", className="track-lane label-lane"),
-            html.Div(START_LANES[1], id="alert-lane", className="track-lane alert-lane"),
+            html.Div(START_LANES[1], id="inject-lane", className="track-lane inject-lane"),
+            html.Div(START_LANES[2], id="alert-lane", className="track-lane alert-lane"),
         ]),
         dcc.Slider(id="scrub", min=0, max=N - 1, step=1, value=START["cursor"], marks=None,
                    updatemode="drag", allow_direct_input=False, className="scrub-slider"),
@@ -320,6 +326,15 @@ drawer = html.Aside(id="inject-drawer", className="drawer", role="dialog",
             ]),
             dcc.Graph(id="inject-preview", className="preview", config=GRAPH_CONFIG,
                       figure=START_DRAFT[0], style={"height": "180px"}),
+        ]),
+        html.Div(className="drawer-section", children=[
+            html.Div(className="preview-head", children=[
+                html.Span(["Active on ", html.Span(CHANNEL, id="inject-list-chan")],
+                          className="field-label"),
+                html.Button("Clear all", id="inject-clear", n_clicks=0, className="ack-all",
+                            disabled=True),
+            ]),
+            html.Div(empty("Nothing injected yet"), id="inject-list", className="inject-list"),
         ]),
     ]),
     html.Footer(className="drawer-foot", children=[
@@ -444,17 +459,22 @@ def playback_engine(_tick, _play, _speeds, scrub, state):
     Output("telemetry-graph", "figure"),
     Output("toggle-labels", "className"),
     Output("toggle-labels", "title"),
+    Output("toggle-injected", "className"),
+    Output("toggle-injected", "title"),
     Input("playback-state", "data"),
     Input("toggle-labels", "n_clicks"),
+    Input("toggle-injected", "n_clicks"),
     Input("selected", "data"),
     Input("injections", "data"),
 )
-def update_telemetry(state, label_clicks, chan, injections):
-    show = label_clicks % 2 == 0
+def update_telemetry(state, label_clicks, inject_clicks, chan, injections):
+    show, show_inj = label_clicks % 2 == 0, inject_clicks % 2 == 0
     d = current(chan, injections)
-    return (telemetry_figure(d, at(d, state["cursor"]), show_labels=show),
+    return (telemetry_figure(d, at(d, state["cursor"]), show_labels=show, show_injected=show_inj),
             "legend-toggle on" if show else "legend-toggle",
-            "Hide labelled anomalies" if show else "Show labelled anomalies")
+            "Hide labelled anomalies" if show else "Show labelled anomalies",
+            "legend-toggle on" if show_inj else "legend-toggle",
+            "Hide injected anomalies" if show_inj else "Show injected anomalies")
 
 
 @callback(
@@ -472,6 +492,7 @@ def update_score(state, chan, injections):
 
 @callback(
     Output("label-lane", "children"),
+    Output("inject-lane", "children"),
     Output("alert-lane", "children"),
     Input("selected", "data"),
     Input("injections", "data"),
@@ -628,6 +649,68 @@ def update_draft(is_open, state, kind, lead, duration, magnitude, chan, injectio
     if not is_open:
         raise PreventUpdate
     return *draft_view(chan, injections, state["cursor"], kind, lead, duration, magnitude), chan
+
+
+@callback(
+    Output("injections", "data"),
+    Input("inject-apply", "n_clicks"),
+    Input({"type": "inject-remove", "id": ALL}, "n_clicks"),
+    Input("inject-clear", "n_clicks"),
+    State("inject-kind", "data"),
+    State("inject-lead", "value"),
+    State("inject-duration", "value"),
+    State("inject-magnitude", "value"),
+    State("selected", "data"),
+    State("playback-state", "data"),
+    State("injections", "data"),
+    prevent_initial_call=True,
+)
+def edit_injections(_apply, _remove, _clear, kind, lead, duration, magnitude, chan, state,
+                    injections):
+    """Add the drafted injection to the selected channel, or remove one or all of its injections."""
+    if not ctx.triggered or not ctx.triggered[0]["value"]:
+        return no_update  # new remove buttons appearing, not a click
+    injections = dict(injections or {})
+    existing = injections.get(chan, [])
+    trigger = ctx.triggered_id
+    if trigger == "inject-apply":
+        d = current(chan, injections)
+        draft, _ = draft_injection(kind, at(d, state["cursor"]), lead, duration, magnitude,
+                                   existing, len(d["signal"]))
+        if draft is None:
+            return no_update
+        injections[chan] = existing + [draft]
+    elif trigger == "inject-clear":
+        injections.pop(chan, None)
+    else:
+        injections[chan] = [j for j in existing if j["id"] != trigger["id"]]
+    return injections
+
+
+def injection_row(j):
+    end = j["start"] + j["duration"] - 1
+    size = "" if j["magnitude"] is None else f" · {j['magnitude']:g}σ"
+    return html.Div(className="inject-row", children=[
+        html.I(className="dot"),
+        html.Span(KIND_NAMES[j["kind"]] + size, className="inject-kind"),
+        html.Span(f"{j['start']:05d}–{end:05d}", className="inject-steps"),
+        html.Button("✕", id={"type": "inject-remove", "id": j["id"]}, n_clicks=0,
+                    className="inject-remove", title="Remove this injection",
+                    **{"aria-label": f"Remove {KIND_NAMES[j['kind']].lower()} at {j['start']}"}),
+    ])
+
+
+@callback(
+    Output("inject-list", "children"),
+    Output("inject-list-chan", "children"),
+    Output("inject-clear", "disabled"),
+    Input("injections", "data"),
+    Input("selected", "data"),
+)
+def update_injection_list(injections, chan):
+    rows = sorted((injections or {}).get(chan, []), key=lambda j: j["start"])
+    return ([injection_row(j) for j in rows] if rows else empty("Nothing injected yet"),
+            chan, not rows)
 
 
 def alert_row(r):

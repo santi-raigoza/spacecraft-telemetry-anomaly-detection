@@ -2,7 +2,8 @@
 import numpy as np
 import plotly.graph_objects as go
 
-from tad.replay import WARN_FRAC, alerts_until, clip_segments, status_at, view_window
+from tad.replay import (WARN_FRAC, alerts_until, clip_segments, labelled_sequences, status_at,
+                        view_window)
 
 # Theme colours, matching assets/style.css
 TEXT = "#e9ebee"
@@ -45,19 +46,21 @@ def band_polygons(segments, y0, y1):
     return xs, ys
 
 
-def telemetry_figure(data, cursor, show_labels=True):
-    """Signal over the scrolling window, labelled anomalies, model alert bands and alert starts."""
+def telemetry_figure(data, cursor, show_labels=True, show_injected=True):
+    """Signal over the scrolling window, labelled and injected anomalies, model alert bands and
+    alert starts."""
     signal = data["signal"]
     lo, hi = view_window(cursor)
     y0, y1 = y_limits(signal)
     fig = go.Figure(layout=base_layout(
         xaxis_range=[lo - 0.5, hi + 0.5], yaxis_range=[y0, y1]))
 
-    if show_labels:
-        for s, e in clip_segments(data["sequences"], lo, cursor):
+    bands = [(labelled_sequences(data), AMBER)] * show_labels + [(data["injected"], VIOLET)] * show_injected
+    for segments, colour in bands:
+        for s, e in clip_segments(segments, lo, cursor):
             fig.add_shape(type="rect", x0=s - 0.5, x1=e + 0.5, yref="paper", y0=0, y1=1,
-                          layer="below", line=dict(width=1, color=AMBER.format(a=0.5)),
-                          fillcolor=AMBER.format(a=0.16))
+                          layer="below", line=dict(width=1, color=colour.format(a=0.5)),
+                          fillcolor=colour.format(a=0.16))
 
     runs = alerts_until(data["alerts"], data["score"], cursor)
     xs, ys = band_polygons(clip_segments([(r["start"], r["end"]) for r in runs], lo, cursor), y0, y1)
