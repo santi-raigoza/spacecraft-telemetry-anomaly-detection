@@ -1,4 +1,7 @@
 """Mission-control replay dashboard. Run: uv run python dashboard/app.py"""
+import json
+from functools import lru_cache
+
 import numpy as np
 from dash import ALL, Dash, Input, Output, State, callback, ctx, dcc, html, no_update
 
@@ -7,7 +10,8 @@ from fetch_models import MODELS
 from figures import gauge_figure, score_figure, telemetry_figure
 from tad.metrics import alert_segments
 from tad.replay import (WARN_FRAC, advance, alert_log, channel_catalog, channel_groups,
-                        channel_status, overall_status, prepare_channel, running_metrics)
+                        channel_status, overall_status, prepare_channel, running_metrics,
+                        with_injections)
 
 LABELS = load_labels()
 CATALOG = channel_catalog(LABELS)
@@ -15,8 +19,7 @@ LIVE = CATALOG[CATALOG.model_path.notna()]
 LOADED = {chan: prepare_channel(chan, LABELS, path) for chan, path in LIVE.model_path.items()}
 CHANNEL = LIVE.index[0]
 MISSION = LIVE.loc[CHANNEL, "spacecraft"]
-DATA = LOADED[CHANNEL]
-N = len(DATA["signal"])
+N = len(LOADED[CHANNEL]["signal"])
 
 SPEEDS = [1, 5, 20, 50]  # steps per tick
 TICK_MS = 200
@@ -25,6 +28,26 @@ START = {"cursor": 0, "playing": False, "speed": SPEEDS[0]}
 FONTS = "https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&display=swap"
 
 app = Dash(__name__, title="Telemetry anomaly replay", external_stylesheets=[FONTS])
+
+
+@lru_cache(maxsize=64)
+def _current(chan, key):
+    return with_injections(LOADED[chan], json.loads(key))
+
+
+def current(chan, injections):
+    """A channel's replay data with its injections applied; `injections` is {chan: [...]}."""
+    return _current(chan, json.dumps((injections or {}).get(chan, []), sort_keys=True))
+
+
+def live_data(injections):
+    """Every live channel's current data."""
+    return {chan: current(chan, injections) for chan in LOADED}
+
+
+def at(d, cursor):
+    """The cursor clamped to a channel's length."""
+    return min(cursor, len(d["score"]) - 1)
 
 
 def panel(title, body, cls="", note=None):
@@ -101,7 +124,7 @@ GRAPH_CONFIG = {"displayModeBar": False, "responsive": True}
 telemetry = panel(
     "Telemetry",
     dcc.Graph(id="telemetry-graph", className="graph", config=GRAPH_CONFIG,
-              figure=telemetry_figure(DATA, START["cursor"])),
+              figure=telemetry_figure(LOADED[CHANNEL], START["cursor"])),
     cls="telemetry",
     note=html.Div(className="legend", children=[
         html.Span([html.I(className="swatch line"), "Signal"]),
@@ -139,9 +162,9 @@ status_grid = panel("Channels", html.Div(
 
 score = panel("Anomaly score", html.Div(className="score-body", children=[
     dcc.Graph(id="score-graph", className="graph", config=GRAPH_CONFIG,
-              figure=score_figure(DATA, START["cursor"])),
+              figure=score_figure(LOADED[CHANNEL], START["cursor"])),
     dcc.Graph(id="score-gauge", className="gauge", config=GRAPH_CONFIG,
-              figure=gauge_figure(DATA, START["cursor"])),
+              figure=gauge_figure(LOADED[CHANNEL], START["cursor"])),
 ]), cls="score", note=html.Div(className="legend", children=[
     html.Span([html.I(className="swatch warn-band"), f"≥ {WARN_FRAC:.0%} of threshold"]),
     html.Span([html.I(className="swatch alert-band"), "Alert"]),
@@ -159,14 +182,22 @@ def clock_text(cursor):
     return f"T+ {cursor:05d}"
 
 
-def track_lane(segments, cls):
+def track_bands(segments):
     """Event bands on the scrub track, placed where the slider puts those steps."""
     bands = []
     for s, e in segments:
         left, width = 100 * s / (N - 1), 100 * (e - s) / (N - 1)
         bands.append(html.Span(className="track-band", title=f"{s}–{e}",
                                style={"left": f"{left:.3f}%", "width": f"{width:.3f}%"}))
-    return html.Div(bands, className=f"track-lane {cls}")
+    return bands
+
+
+def lanes(d):
+    """(label bands, alert bands) for a channel's scrub track."""
+    return track_bands(sorted(d["sequences"])), track_bands(alert_segments(d["alerts"]))
+
+
+START_LANES = lanes(LOADED[CHANNEL])
 
 
 playback = html.Div(id="playback", className="playback", children=[
@@ -178,13 +209,14 @@ playback = html.Div(id="playback", className="playback", children=[
     ]),
     html.Div(className="scrub", children=[
         html.Div(className="track", children=[
-            track_lane(sorted(DATA["sequences"]), "label-lane"),
-            track_lane(alert_segments(DATA["alerts"]), "alert-lane"),
+            html.Div(START_LANES[0], id="label-lane", className="track-lane label-lane"),
+            html.Div(START_LANES[1], id="alert-lane", className="track-lane alert-lane"),
         ]),
         dcc.Slider(id="scrub", min=0, max=N - 1, step=1, value=START["cursor"], marks=None,
                    updatemode="drag", allow_direct_input=False, className="scrub-slider"),
     ]),
     dcc.Store(id="playback-state", data=START),
+    dcc.Store(id="injections", data={}),  # {chan: [injection, ...]}
     dcc.Interval(id="tick", interval=TICK_MS, disabled=True),
 ])
 
@@ -200,10 +232,9 @@ def kpi_values(m):
             "—" if np.isnan(latency) else f"{latency:.0f}"]
 
 
-def selected_metrics(chan, cursor):
-    d = LOADED[chan]
-    i = min(cursor, len(d["score"]) - 1)
-    return running_metrics(d["alerts"], d["sequences"], d["classes"], d["y"], i)
+def selected_metrics(chan, cursor, injections=None):
+    d = current(chan, injections)
+    return running_metrics(d["alerts"], d["sequences"], d["classes"], d["y"], at(d, cursor))
 
 
 KPI_IDS = ["kpi-precision", "kpi-recall", "kpi-f05", "kpi-tp", "kpi-fp", "kpi-fn", "kpi-latency"]
@@ -302,10 +333,13 @@ def playback_engine(_tick, _play, _speeds, scrub, state):
     Output("toggle-labels", "title"),
     Input("playback-state", "data"),
     Input("toggle-labels", "n_clicks"),
+    Input("selected", "data"),
+    Input("injections", "data"),
 )
-def update_telemetry(state, label_clicks):
+def update_telemetry(state, label_clicks, chan, injections):
     show = label_clicks % 2 == 0
-    return (telemetry_figure(DATA, state["cursor"], show_labels=show),
+    d = current(chan, injections)
+    return (telemetry_figure(d, at(d, state["cursor"]), show_labels=show),
             "legend-toggle on" if show else "legend-toggle",
             "Hide labelled anomalies" if show else "Show labelled anomalies")
 
@@ -314,22 +348,38 @@ def update_telemetry(state, label_clicks):
     Output("score-graph", "figure"),
     Output("score-gauge", "figure"),
     Input("playback-state", "data"),
+    Input("selected", "data"),
+    Input("injections", "data"),
 )
-def update_score(state):
-    return score_figure(DATA, state["cursor"]), gauge_figure(DATA, state["cursor"])
+def update_score(state, chan, injections):
+    d = current(chan, injections)
+    i = at(d, state["cursor"])
+    return score_figure(d, i), gauge_figure(d, i)
+
+
+@callback(
+    Output("label-lane", "children"),
+    Output("alert-lane", "children"),
+    Input("selected", "data"),
+    Input("injections", "data"),
+)
+def update_lanes(chan, injections):
+    """Scrub-track bands change only with the channel or its injections, not with the cursor."""
+    return lanes(current(chan, injections))
 
 
 @callback(
     Output({"type": "chan", "chan": ALL}, "className"),
     Input("playback-state", "data"),
     Input("selected", "data"),
+    Input("injections", "data"),
     State({"type": "chan", "chan": ALL}, "id"),
 )
-def update_channel_lights(state, selected, ids):
+def update_channel_lights(state, selected, injections, ids):
     """Each live channel's light at the cursor (clamped to that channel's length)."""
     classes = []
     for chan in (i["chan"] for i in ids):
-        status = channel_status(LOADED[chan], state["cursor"])
+        status = channel_status(current(chan, injections), state["cursor"])
         classes.append(f"chan-tile status-{status}" + (" selected" if chan == selected else ""))
     return classes
 
@@ -366,10 +416,11 @@ def show_selected(chan):
     Output("craft-status", "children"),
     Input("playback-state", "data"),
     Input("selected", "data"),
+    Input("injections", "data"),
 )
-def update_craft_status(state, chan):
+def update_craft_status(state, chan, injections):
     """Glow and badge colour follow the selected channel's status at the cursor."""
-    status = channel_status(LOADED[chan], state["cursor"])
+    status = channel_status(current(chan, injections), state["cursor"])
     return (f"craft-stage status-{status}", f"craft-badge status-{status}", STATUS_WORDS[status])
 
 
@@ -377,10 +428,11 @@ def update_craft_status(state, chan):
     Output("header-status", "className"),
     Output("header-status", "children"),
     Input("playback-state", "data"),
+    Input("injections", "data"),
 )
-def update_header_status(state):
+def update_header_status(state, injections):
     """The header pill shows the worst status across every live channel, not just the selected one."""
-    status = overall_status(LOADED, state["cursor"])
+    status = overall_status(live_data(injections), state["cursor"])
     return (f"status-pill status-{status}",
             [html.Span(className="dot"), html.Span(HEADER_WORDS[status])])
 
@@ -390,10 +442,11 @@ def update_header_status(state):
     [Output(f"kpi-count-{k}", "className") for k in COUNTS],
     Input("playback-state", "data"),
     Input("selected", "data"),
+    Input("injections", "data"),
 )
-def update_kpis(state, chan):
+def update_kpis(state, chan, injections):
     """Model performance of the selected channel over steps 0..cursor."""
-    values = kpi_values(selected_metrics(chan, state["cursor"]))
+    values = kpi_values(selected_metrics(chan, state["cursor"], injections))
     return values + count_classes(values)
 
 
@@ -419,10 +472,11 @@ def alert_row(r):
     Output("ack-all", "disabled"),
     Input("playback-state", "data"),
     Input("acked", "data"),
+    Input("injections", "data"),
 )
-def update_alert_log(state, acked):
+def update_alert_log(state, acked, injections):
     """One row per alert run up to the cursor; unacknowledged ones feed the header bell."""
-    rows = alert_log(LOADED, state["cursor"], acked)
+    rows = alert_log(live_data(injections), state["cursor"], acked)
     open_count = sum(not r["acked"] for r in rows)
     body = [alert_row(r) for r in rows] if rows else empty("No alerts yet")
     return (body, str(open_count), "bell-count active" if open_count else "bell-count",
@@ -435,14 +489,15 @@ def update_alert_log(state, acked):
     Input("ack-all", "n_clicks"),
     State("acked", "data"),
     State("playback-state", "data"),
+    State("injections", "data"),
     prevent_initial_call=True,
 )
-def acknowledge(_rows, _all, acked, state):
+def acknowledge(_rows, _all, acked, state, injections):
     """Acknowledgements persist across scrubbing: a row is keyed by channel and start step."""
     if not ctx.triggered or not ctx.triggered[0]["value"]:
         return no_update  # new Ack buttons appearing, not a click
     if ctx.triggered_id == "ack-all":
-        keys = [r["key"] for r in alert_log(LOADED, state["cursor"])]
+        keys = [r["key"] for r in alert_log(live_data(injections), state["cursor"])]
     else:
         keys = [ctx.triggered_id["key"]]
     return sorted(set(acked) | set(keys))
