@@ -12,9 +12,8 @@ from figures import gauge_figure, preview_figure, score_figure, telemetry_figure
 from tad.inject import KINDS, apply_injections, injection_segments
 from tad.metrics import alert_segments
 from tad.replay import (WARN_FRAC, advance, alert_log, channel_catalog, channel_groups,
-                        labelled_sequences,
-                        channel_status, overall_status, prepare_channel, running_metrics,
-                        with_injections)
+                        channel_status, injection_results, labelled_sequences, overall_status,
+                        prepare_channel, running_metrics, with_injections)
 
 LABELS = load_labels()
 CATALOG = channel_catalog(LABELS)
@@ -687,13 +686,40 @@ def edit_injections(_apply, _remove, _clear, kind, lead, duration, magnitude, ch
     return injections
 
 
-def injection_row(j):
+RESULT_WORDS = {"pending": "Pending", "watching": "Watching", "detected": "Detected",
+                "missed": "Missed"}
+RESULT_HELP = {"pending": "Not started yet",
+               "watching": "Under way, no alert yet",
+               "detected": "Steps from its start to the first alert inside it",
+               "missed": "Ended with no alert inside it"}
+
+
+def result_view(r):
+    """(children, className, title) of an injection's status chip; r is an injection_results row."""
+    status = r["status"] if r else "pending"
+    text = RESULT_WORDS[status]
+    if status == "detected":
+        text += f" · {r['latency']} steps"
+    return text, f"inject-status {status}", RESULT_HELP[status]
+
+
+def injection_results_by_id(chan, injections, cursor):
+    d = current(chan, injections)
+    rows = injection_results(d, (injections or {}).get(chan, []), at(d, cursor))
+    return {r["id"]: r for r in rows}
+
+
+def injection_row(j, result):
     end = j["start"] + j["duration"] - 1
     size = "" if j["magnitude"] is None else f" · {j['magnitude']:g}σ"
+    text, cls, title = result_view(result)
     return html.Div(className="inject-row", children=[
         html.I(className="dot"),
-        html.Span(KIND_NAMES[j["kind"]] + size, className="inject-kind"),
-        html.Span(f"{j['start']:05d}–{end:05d}", className="inject-steps"),
+        html.Div(className="inject-what", children=[
+            html.Span(KIND_NAMES[j["kind"]] + size, className="inject-kind"),
+            html.Span(f"{j['start']:05d}–{end:05d}", className="inject-steps"),
+        ]),
+        html.Span(text, id={"type": "inject-status", "id": j["id"]}, className=cls, title=title),
         html.Button("✕", id={"type": "inject-remove", "id": j["id"]}, n_clicks=0,
                     className="inject-remove", title="Remove this injection",
                     **{"aria-label": f"Remove {KIND_NAMES[j['kind']].lower()} at {j['start']}"}),
@@ -706,11 +732,32 @@ def injection_row(j):
     Output("inject-clear", "disabled"),
     Input("injections", "data"),
     Input("selected", "data"),
+    State("playback-state", "data"),
 )
-def update_injection_list(injections, chan):
+def update_injection_list(injections, chan, state):
+    """The rows change only with the channel or its injections; statuses follow the cursor below."""
     rows = sorted((injections or {}).get(chan, []), key=lambda j: j["start"])
-    return ([injection_row(j) for j in rows] if rows else empty("Nothing injected yet"),
-            chan, not rows)
+    results = injection_results_by_id(chan, injections, state["cursor"])
+    return ([injection_row(j, results.get(j["id"])) for j in rows] if rows
+            else empty("Nothing injected yet"), chan, not rows)
+
+
+@callback(
+    Output({"type": "inject-status", "id": ALL}, "children"),
+    Output({"type": "inject-status", "id": ALL}, "className"),
+    Output({"type": "inject-status", "id": ALL}, "title"),
+    Input("playback-state", "data"),
+    State("selected", "data"),
+    State("injections", "data"),
+    State({"type": "inject-status", "id": ALL}, "id"),
+)
+def update_injection_statuses(state, chan, injections, ids):
+    """Each listed injection's status at the cursor; keyed by id so a stale list can't misalign."""
+    if not ids:
+        return [], [], []
+    results = injection_results_by_id(chan, injections, state["cursor"])
+    views = [result_view(results.get(i["id"])) for i in ids]
+    return [v[0] for v in views], [v[1] for v in views], [v[2] for v in views]
 
 
 def alert_row(r):
@@ -719,8 +766,12 @@ def alert_row(r):
            html.Button("Ack", id={"type": "ack", "key": r["key"]}, n_clicks=0, className="ack-btn",
                        title="Acknowledge this alert"))
     cls = "alert-row" + (" acked" if r["acked"] else " unacked") + (" ongoing" if r["ongoing"] else "")
+    chan = [html.I(className="dot"), r["chan"]]
+    if r["injected"]:
+        chan.append(html.Span("injected", className="inject-tag",
+                              title="This alert overlaps an injected anomaly"))
     return html.Div(className=cls, children=[
-        html.Span([html.I(className="dot"), r["chan"]], className="alert-chan"),
+        html.Span(chan, className="alert-chan"),
         html.Span(f"{r['start']:05d}"),
         html.Span(end, className="alert-end"),
         html.Span(f"{r['peak']:.2f}"),

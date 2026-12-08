@@ -400,7 +400,27 @@ html, body {
   background: var(--inject);
 }
 
+.inject-what {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
 .inject-steps { color: var(--muted); font-size: 0.85rem; }
+
+.inject-status {
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  color: var(--muted);
+  font-size: 0.78rem;
+  white-space: nowrap;
+}
+
+.inject-status.watching { color: var(--inject); border-color: rgba(169, 139, 255, 0.6); }
+.inject-status.detected { color: var(--ok); border-color: rgba(62, 207, 178, 0.6); background: rgba(62, 207, 178, 0.1); }
+.inject-status.missed { color: var(--alert); border-color: rgba(229, 72, 77, 0.6); background: rgba(229, 72, 77, 0.1); }
 
 .inject-remove {
   width: 26px;
@@ -797,6 +817,16 @@ button.chan-tile:hover { border-color: var(--muted); }
 }
 
 .alert-row.acked .dot { background: var(--none); }
+.inject-tag {
+  padding: 0 6px;
+  border: 1px solid rgba(169, 139, 255, 0.6);
+  border-radius: 999px;
+  color: var(--inject);
+  font-size: 0.7rem;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+}
+.alert-row.acked .inject-tag { opacity: 0.6; }
 .alert-row.ongoing .alert-end { color: var(--alert); font-weight: 600; }
 .alert-row.ongoing.acked .alert-end { color: var(--warn); }
 

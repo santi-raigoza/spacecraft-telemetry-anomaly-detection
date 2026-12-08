@@ -62,6 +62,15 @@ def test_alert_log_newest_first_with_acks():
     assert [(r["key"], r["end"], r["ongoing"]) for r in rows] == [
         ("A-1:4", 5, True), ("B-1:2", 2, False), ("A-1:0", 1, False)]
     assert [(r["key"], r["ongoing"]) for r in alert_log(loaded, 0)] == [("A-1:0", True)]
+    assert not any(r["injected"] for r in rows)  # no "injected" key: nothing injected
+
+
+def test_alert_log_tags_runs_overlapping_an_injection():
+    alerts = np.array([1, 1, 0, 0, 0, 1, 1, 0, 1, 0], dtype=bool)
+    loaded = {"A-1": {"alerts": alerts, "score": alerts.astype(float), "injected": [(6, 8)]}}
+    tags = lambda c: [(r["start"], r["injected"]) for r in alert_log(loaded, c)]
+    assert tags(9) == [(8, True), (5, True), (0, False)]
+    assert tags(5) == [(5, False), (0, False)]  # cut at the cursor, the run hasn't reached it yet
 
 
 def test_advance_tick_moves_by_speed_and_stops_at_end():

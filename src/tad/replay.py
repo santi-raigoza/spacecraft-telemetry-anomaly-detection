@@ -138,7 +138,8 @@ def alert_log(loaded, cursor, acked=()):
     """Alert runs of every loaded channel up to the cursor, newest first.
 
     `loaded` maps channel -> prepared data; the cursor is clamped to each channel's length.
-    Each row gets a stable `key` ("chan:start") and whether it is in `acked`.
+    Each row gets a stable `key` ("chan:start"), whether it is in `acked`, and whether it
+    overlaps one of the channel's `injected` segments so far.
     """
     acked = set(acked)
     rows = []
@@ -146,7 +147,8 @@ def alert_log(loaded, cursor, acked=()):
         i = min(cursor, len(d["score"]) - 1)
         for r in alerts_until(d["alerts"], d["score"], i):
             key = f"{chan}:{r['start']}"
-            rows.append({"chan": chan, "key": key, "acked": key in acked, **r})
+            injected = bool(clip_segments(d.get("injected", []), r["start"], r["end"]))
+            rows.append({"chan": chan, "key": key, "acked": key in acked, "injected": injected, **r})
     return sorted(rows, key=lambda r: (r["start"], r["chan"]), reverse=True)
 
 
