@@ -266,19 +266,72 @@ html, body {
   min-height: 0;
 }
 
+/* The stage's colour (currentColor) is the selected channel's status; the glow behind the
+   model and the badge both take it, so they change together. */
 .craft-stage {
   flex: 1;
+  position: relative;
   display: flex;
   min-height: 0;
-  border-radius: 50%;
-  background: radial-gradient(closest-side, rgba(76, 141, 255, 0.08), transparent 70%);
 }
 
-.craft-stage .empty { border: none; }
+.craft-stage::before {  /* status glow behind the model */
+  content: "";
+  position: absolute;
+  inset: 4% 8%;
+  border-radius: 50%;
+  background: radial-gradient(closest-side, currentColor, transparent);
+  opacity: 0.1;
+  transition: opacity 0.4s;
+  pointer-events: none;
+}
+
+.craft-stage.status-none { color: var(--accent); }
+.craft-stage.status-amber::before { opacity: 0.16; }
+.craft-stage.status-red::before { opacity: 0.24; animation: glow-pulse 1.6s ease-in-out infinite; }
+
+@keyframes glow-pulse {
+  50% { opacity: 0.12; }
+}
+
+.craft-frame {
+  position: relative;
+  flex: 1;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color-scheme: normal;
+}
+
+.craft-badge {
+  position: absolute;
+  top: 12px;
+  left: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 12px;
+  border: 1px solid currentColor;
+  border-radius: 4px;
+  background: rgba(17, 19, 23, 0.75);
+  font-weight: 600;
+  pointer-events: none;
+}
+
+.craft-badge .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.craft-badge.status-red .dot { box-shadow: 0 0 8px currentColor; }
+.craft-badge-chan { color: var(--text); }
+.craft-badge-status { font-weight: 500; font-size: 0.85rem; }
 
 .craft-caption {
   display: flex;
-  align-items: center;
+  align-items: baseline;
   justify-content: space-between;
   padding-top: 10px;
 }
@@ -288,12 +341,13 @@ html, body {
   font-weight: 600;
 }
 
-.craft-badge {
-  padding: 4px 12px;
-  border: 1px solid currentColor;
-  border-radius: 4px;
-  font-weight: 600;
+.craft-credit {
+  color: var(--faint);
+  font-size: 0.8rem;
 }
+
+.craft-credit a { color: var(--muted); text-decoration: none; }
+.craft-credit a:hover { color: var(--text); text-decoration: underline; }
 
 /* Channel grid: grouped by spacecraft, live channels first, the rest greyed */
 .status-grid {

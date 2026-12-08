@@ -2,6 +2,7 @@
 from dash import ALL, Dash, Input, Output, State, callback, ctx, dcc, html, no_update
 
 from tad.data import load_labels
+from fetch_models import MODELS
 from figures import gauge_figure, score_figure, telemetry_figure
 from tad.metrics import alert_segments
 from tad.replay import WARN_FRAC, advance, alert_log, channel_catalog, channel_groups, prepare_channel, status_at
@@ -58,12 +59,37 @@ header = html.Header(className="topbar", children=[
     ]),
 ])
 
+STATUS_WORDS = {"none": "No score", "green": "Nominal", "amber": "Warning", "red": "Alert"}
+
+
+def viewer_src(spacecraft):
+    """The 3D viewer page for a spacecraft; the page shows a note if it has no model."""
+    model = MODELS.get(spacecraft)
+    query = f"?model=models/{model['file']}" if model else ""
+    return app.get_asset_url("viewer.html") + query
+
+
+def credit(spacecraft):
+    model = MODELS.get(spacecraft)
+    if not model:
+        return ""
+    return ["3D model: ", html.A(model["credit"], href=model["page"], target="_blank",
+                                 rel="noopener")]
+
+
 craft = html.Section(className="craft", children=[
-    html.Div(id="craft-view", className="craft-stage",
-             children=empty("Spacecraft model loads here")),
+    html.Div(id="craft-view", className="craft-stage status-none", children=[
+        html.Iframe(id="craft-frame", src=viewer_src(MISSION), className="craft-frame",
+                    title="Spacecraft 3D model"),
+        html.Div(id="craft-badge", className="craft-badge status-none", children=[
+            html.Span(className="dot"),
+            html.Span(CHANNEL, id="craft-channel", className="craft-badge-chan"),
+            html.Span(STATUS_WORDS["none"], id="craft-status", className="craft-badge-status"),
+        ]),
+    ]),
     html.Div(className="craft-caption", children=[
         html.Span(MISSION, id="craft-name", className="craft-name"),
-        html.Span(CHANNEL, id="craft-channel", className="craft-badge status-none"),
+        html.Span(credit(MISSION), id="craft-credit", className="craft-credit"),
     ]),
 ])
 
@@ -266,11 +292,28 @@ def select_channel(clicks):
     Output("header-mission", "children"),
     Output("craft-channel", "children"),
     Output("craft-name", "children"),
+    Output("craft-frame", "src"),
+    Output("craft-credit", "children"),
     Input("selected", "data"),
 )
 def show_selected(chan):
+    """Selection changes the model only here, so the 3D view never reloads during playback."""
     craft = LIVE.loc[chan, "spacecraft"]
-    return chan, craft, chan, craft
+    return chan, craft, chan, craft, viewer_src(craft), credit(craft)
+
+
+@callback(
+    Output("craft-view", "className"),
+    Output("craft-badge", "className"),
+    Output("craft-status", "children"),
+    Input("playback-state", "data"),
+    Input("selected", "data"),
+)
+def update_craft_status(state, chan):
+    """Glow and badge colour follow the selected channel's status at the cursor."""
+    d = LOADED[chan]
+    status = status_at(d["score"], d["threshold"], min(state["cursor"], len(d["score"]) - 1))
+    return (f"craft-stage status-{status}", f"craft-badge status-{status}", STATUS_WORDS[status])
 
 
 def alert_row(r):
