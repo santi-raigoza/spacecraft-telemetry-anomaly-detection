@@ -12,6 +12,7 @@ from tad.windows import full_length
 
 MODEL_DIR = ARCHIVE.parent / "models"
 WARN_FRAC = 0.8  # amber from this fraction of the threshold
+VIEW = 500  # steps shown in the scrolling panels
 
 
 def load_bundle(path):
@@ -65,6 +66,18 @@ def alerts_until(alerts, score, i):
         rows.append({"start": int(s), "end": int(e), "ongoing": bool(e == i),
                      "peak": float(np.nanmax(score[s:e + 1]))})
     return rows
+
+
+def view_window(cursor, view=VIEW):
+    """(lo, hi) x-range of a scrolling panel: the first `view` steps until the cursor fills
+    them, then the last `view` steps up to the cursor."""
+    lo = max(0, cursor - view + 1)
+    return lo, lo + view - 1
+
+
+def clip_segments(segments, lo, hi):
+    """The parts of inclusive (start, end) segments that fall inside [lo, hi]."""
+    return [(max(s, lo), min(e, hi)) for s, e in segments if s <= hi and e >= lo]
 
 
 def advance(state, event, n, value=None):

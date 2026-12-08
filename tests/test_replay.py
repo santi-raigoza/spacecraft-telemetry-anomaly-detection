@@ -3,8 +3,8 @@ import pytest
 
 from tad.data import ARCHIVE, label_mask, load_labels
 from tad.metrics import event_metrics
-from tad.replay import (MODEL_DIR, advance, alerts_until, channel_catalog, f_beta,
-                        prepare_channel, running_metrics, status_at)
+from tad.replay import (MODEL_DIR, advance, alerts_until, channel_catalog, clip_segments,
+                        f_beta, prepare_channel, running_metrics, status_at, view_window)
 
 
 def test_status_at_levels():
@@ -49,6 +49,18 @@ def test_advance_seek_and_speed():
     assert advance(state, "seek", n=12, value=99)["cursor"] == 11
     assert advance(state, "seek", n=12, value=-3)["cursor"] == 0
     assert advance(state, "speed", n=12, value=20) == {"cursor": 4, "playing": True, "speed": 20}
+
+
+def test_view_window_fills_then_scrolls():
+    assert view_window(0, view=10) == (0, 9)
+    assert view_window(9, view=10) == (0, 9)
+    assert view_window(25, view=10) == (16, 25)
+
+
+def test_clip_segments():
+    segs = [(0, 3), (5, 8), (12, 20), (30, 31)]
+    assert clip_segments(segs, 2, 15) == [(2, 3), (5, 8), (12, 15)]
+    assert clip_segments(segs, 9, 11) == []
 
 
 def test_f_beta():

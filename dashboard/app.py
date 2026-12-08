@@ -2,6 +2,7 @@
 from dash import ALL, Dash, Input, Output, State, callback, ctx, dcc, html
 
 from tad.data import load_labels
+from figures import telemetry_figure
 from tad.metrics import alert_segments
 from tad.replay import advance, channel_catalog, prepare_channel
 
@@ -65,12 +66,18 @@ craft = html.Section(className="craft", children=[
     ]),
 ])
 
+GRAPH_CONFIG = {"displayModeBar": False, "responsive": True}
+
 telemetry = panel(
-    "Telemetry", empty("Press play to stream the test data", id="telemetry-graph"),
+    "Telemetry",
+    dcc.Graph(id="telemetry-graph", className="graph", config=GRAPH_CONFIG,
+              figure=telemetry_figure(DATA, START["cursor"])),
     cls="telemetry",
     note=html.Div(className="legend", children=[
         html.Span([html.I(className="swatch line"), "Signal"]),
-        html.Span([html.I(className="swatch label-band"), "Labelled anomaly"]),
+        html.Button([html.I(className="swatch label-band"), "Labelled anomaly"],
+                    id="toggle-labels", className="legend-toggle on", n_clicks=0,
+                    title="Hide labelled anomalies"),
         html.Span([html.I(className="swatch alert-band"), "Model alert"]),
     ]),
 )
@@ -169,6 +176,20 @@ def playback_engine(_tick, _play, _speeds, scrub, state):
             "play-btn playing" if playing else "play-btn", "Pause" if playing else "Play",
             not playing,
             ["speed-btn active" if x == state["speed"] else "speed-btn" for x in SPEEDS])
+
+
+@callback(
+    Output("telemetry-graph", "figure"),
+    Output("toggle-labels", "className"),
+    Output("toggle-labels", "title"),
+    Input("playback-state", "data"),
+    Input("toggle-labels", "n_clicks"),
+)
+def update_telemetry(state, label_clicks):
+    show = label_clicks % 2 == 0
+    return (telemetry_figure(DATA, state["cursor"], show_labels=show),
+            "legend-toggle on" if show else "legend-toggle",
+            "Hide labelled anomalies" if show else "Show labelled anomalies")
 
 
 if __name__ == "__main__":
