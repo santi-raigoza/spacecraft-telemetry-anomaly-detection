@@ -1,0 +1,45 @@
+"""Data layer for the replay dashboard: saved models, causal scores, and state at a replay step."""
+from pathlib import Path
+
+import joblib
+import pandas as pd
+
+from tad.data import ARCHIVE, label_mask, load_channel
+from tad.features import FEATURE_SETS
+from tad.windows import full_length
+
+MODEL_DIR = ARCHIVE.parent / "models"
+
+
+def load_bundle(path):
+    """A model bundle saved by notebook 03."""
+    return joblib.load(path)
+
+
+def score_channel(bundle, test):
+    """(score, alerts) for every test step; score is NaN for the first window - 1 steps."""
+    w = bundle["window"]
+    F = bundle["scaler"].transform(FEATURE_SETS[bundle["features"]](test, w))
+    score = full_length(bundle["detector"].score(F), len(test), w)
+    return score, score > bundle["threshold"]  # NaN never alerts
+
+
+def channel_catalog(labels, model_dir=MODEL_DIR):
+    """One row per labeled channel: spacecraft and its model path (None if no model)."""
+    model_dir = Path(model_dir)
+    paths = [sorted(model_dir.glob(f"{chan}_*.joblib")) for chan in labels.index]
+    return pd.DataFrame({"spacecraft": labels.spacecraft.values,
+                         "model_path": [p[0] if p else None for p in paths]},
+                        index=labels.index)
+
+
+def prepare_channel(chan, labels, model_path, archive=ARCHIVE):
+    """Everything the dashboard replays for one channel."""
+    bundle = load_bundle(model_path)
+    _, test = load_channel(chan, archive)
+    score, alerts = score_channel(bundle, test)
+    sequences = labels.loc[chan, "sequences"]
+    return {"chan": chan, "spacecraft": labels.loc[chan, "spacecraft"], "signal": test,
+            "score": score, "alerts": alerts, "threshold": float(bundle["threshold"]),
+            "sequences": sequences, "classes": labels.loc[chan, "classes"],
+            "y": label_mask(len(test), sequences), "bundle": bundle}
