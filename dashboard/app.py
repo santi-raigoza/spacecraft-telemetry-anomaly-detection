@@ -4,10 +4,12 @@ from functools import lru_cache
 
 import numpy as np
 from dash import ALL, Dash, Input, Output, State, callback, ctx, dcc, html, no_update
+from dash.exceptions import PreventUpdate
 
 from tad.data import load_labels
 from fetch_models import MODELS
-from figures import gauge_figure, score_figure, telemetry_figure
+from figures import gauge_figure, preview_figure, score_figure, telemetry_figure
+from tad.inject import KINDS, apply_injections, injection_segments
 from tad.metrics import alert_segments
 from tad.replay import (WARN_FRAC, advance, alert_log, channel_catalog, channel_groups,
                         channel_status, overall_status, prepare_channel, running_metrics,
@@ -75,6 +77,10 @@ header = html.Header(className="topbar", children=[
                   html.Span(CHANNEL, id="header-channel", className="value")]),
     ]),
     html.Div(className="topbar-status", children=[
+        html.Button(id="inject-open", className="inject-open", n_clicks=0,
+                    title="Inject a synthetic anomaly", children=[
+                        html.I(className="inject-mark"), html.Span("Inject"),
+                        html.Span("0", id="inject-count", className="inject-count")]),
         html.Div(id="header-status", className="status-pill status-none",
                  children=[html.Span(className="dot"), html.Span("Waiting for data")]),
         html.Div(className="bell", title="Unacknowledged alerts", children=[
@@ -220,6 +226,112 @@ playback = html.Div(id="playback", className="playback", children=[
     dcc.Interval(id="tick", interval=TICK_MS, disabled=True),
 ])
 
+KIND_NAMES = {"spike": "Spike", "flatline": "Flatline", "drift": "Drift",
+              "level_shift": "Level shift", "noise": "Noise"}
+KIND_HELP = {"spike": "A short jump in value.",
+             "flatline": "The sensor sticks at its current value.",
+             "drift": "A slow ramp away from normal.",
+             "level_shift": "A sudden constant offset.",
+             "noise": "Extra random jitter."}
+DEFAULT_KIND = "spike"
+DEFAULT_LEAD = 100
+PREVIEW = 400  # steps shown ahead of the cursor
+
+
+def draft_injection(kind, cursor, lead, duration, magnitude, existing, n):
+    """(injection, None) for the form's values, or (None, reason) if they can't be injected."""
+    if lead is None or lead < 1 or int(lead) != lead:
+        return None, "Start must be a whole number of steps, at least 1."
+    if duration is None or duration < 1 or int(duration) != duration:
+        return None, "Duration must be a whole number of steps, at least 1."
+    uses_magnitude = KINDS[kind]["magnitude"] is not None
+    if uses_magnitude and (magnitude is None or magnitude <= 0):
+        return None, "Magnitude must be above 0."
+    start = cursor + int(lead)
+    if start > n - 1:
+        return None, "That start is past the end of the data."
+    next_id = max((j["id"] for j in existing), default=0) + 1
+    return {"id": next_id, "kind": kind, "start": start, "duration": int(duration),
+            "magnitude": float(magnitude) if uses_magnitude else None, "seed": next_id}, None
+
+
+def draft_view(chan, injections, cursor, kind, lead, duration, magnitude):
+    """(preview figure, start note, error, apply disabled) for the form's draft injection."""
+    d = current(chan, injections)
+    n = len(d["signal"])
+    cursor = at(d, cursor)
+    existing = (injections or {}).get(chan, [])
+    draft, error = draft_injection(kind, cursor, lead, duration, magnitude, existing, n)
+    if draft:
+        injected = apply_injections(LOADED[chan]["signal"], existing + [draft])
+        [segment] = injection_segments([draft], n)
+        note = f"at T+ {draft['start']:05d}"
+    else:
+        injected, segment, note = d["signal"], None, ""
+    hi = min(n - 1, max(cursor + PREVIEW - 1, segment[1] + 20 if segment else 0))
+    return preview_figure(d["signal"], injected, cursor, hi, segment), note, error or "", draft is None
+
+
+START_DRAFT = draft_view(CHANNEL, {}, START["cursor"], DEFAULT_KIND, DEFAULT_LEAD,
+                         KINDS[DEFAULT_KIND]["duration"], KINDS[DEFAULT_KIND]["magnitude"])
+
+
+def field(label, input_id, value, unit, **kw):
+    return html.Label(id=f"{input_id}-row", className="field", children=[
+        html.Span(label, className="field-label"),
+        dcc.Input(id=input_id, type="number", value=value, debounce=False, className="field-input",
+                  **kw),
+        html.Span(unit, className="field-unit"),
+    ])
+
+
+drawer = html.Aside(id="inject-drawer", className="drawer", role="dialog",
+                    **{"aria-label": "Inject anomaly"}, children=[
+    html.Header(className="drawer-head", children=[
+        html.Div([html.H2("Inject anomaly", className="panel-title"),
+                  html.Span(["into ", html.B(CHANNEL, id="inject-chan")], className="label")]),
+        html.Button("✕", id="inject-close", n_clicks=0, className="drawer-close",
+                    title="Close (Esc)", **{"aria-label": "Close"}),
+    ]),
+    html.Div(className="drawer-body", children=[
+        html.Div(className="drawer-section", children=[
+            html.Span("Type", className="field-label"),
+            html.Div(className="kinds", role="group", children=[
+                html.Button(KIND_NAMES[k], id={"type": "kind", "kind": k}, n_clicks=0,
+                            className="kind-btn active" if k == DEFAULT_KIND else "kind-btn")
+                for k in KINDS]),
+            html.P(KIND_HELP[DEFAULT_KIND], id="inject-kind-help", className="kind-help"),
+        ]),
+        html.Div(className="drawer-section fields", children=[
+            field("Starts in", "inject-lead", DEFAULT_LEAD, "steps", min=1, step=1),
+            html.Div(START_DRAFT[1], id="inject-start", className="field-note"),
+            field("Duration", "inject-duration", KINDS[DEFAULT_KIND]["duration"], "steps",
+                  min=1, step=1),
+            field("Magnitude", "inject-magnitude", KINDS[DEFAULT_KIND]["magnitude"], "σ",
+                  min=0, step=0.5),
+        ]),
+        html.Div(className="drawer-section", children=[
+            html.Div(className="preview-head", children=[
+                html.Span("Preview", className="field-label"),
+                html.Div(className="legend", children=[
+                    html.Span([html.I(className="swatch original"), "Original"]),
+                    html.Span([html.I(className="swatch injected"), "Injected"]),
+                ]),
+            ]),
+            dcc.Graph(id="inject-preview", className="preview", config=GRAPH_CONFIG,
+                      figure=START_DRAFT[0], style={"height": "180px"}),
+        ]),
+    ]),
+    html.Footer(className="drawer-foot", children=[
+        html.Div(START_DRAFT[2], id="inject-error", className="inject-error", role="status"),
+        html.Button("Inject", id="inject-apply", n_clicks=0, className="inject-apply",
+                    disabled=START_DRAFT[3]),
+    ]),
+    dcc.Store(id="inject-kind", data=DEFAULT_KIND),
+    dcc.Store(id="drawer-open", data=False),
+])
+
+
 def pct(x):
     return "—" if np.isnan(x) else f"{x:.0%}"
 
@@ -293,6 +405,7 @@ app.layout = html.Div(className="shell", children=[
     header,
     html.Main(className="grid", children=[craft, telemetry, status_grid, score, alerts_panel]),
     footer,
+    drawer,
 ])
 
 @callback(
@@ -448,6 +561,73 @@ def update_kpis(state, chan, injections):
     """Model performance of the selected channel over steps 0..cursor."""
     values = kpi_values(selected_metrics(chan, state["cursor"], injections))
     return values + count_classes(values)
+
+
+@callback(
+    Output("drawer-open", "data"),
+    Output("inject-drawer", "className"),
+    Output("inject-open", "className"),
+    Input("inject-open", "n_clicks"),
+    Input("inject-close", "n_clicks"),
+    State("drawer-open", "data"),
+    prevent_initial_call=True,
+)
+def toggle_drawer(_open, _close, is_open):
+    """The header button toggles the drawer; ✕ (or Esc, via assets/keys.js) closes it."""
+    is_open = not is_open if ctx.triggered_id == "inject-open" else False
+    return (is_open, "drawer open" if is_open else "drawer",
+            "inject-open active" if is_open else "inject-open")
+
+
+@callback(
+    Output("inject-count", "children"),
+    Output("inject-count", "className"),
+    Input("injections", "data"),
+)
+def update_inject_count(injections):
+    total = sum(len(v) for v in (injections or {}).values())
+    return str(total), "inject-count active" if total else "inject-count"
+
+
+@callback(
+    Output("inject-kind", "data"),
+    Output({"type": "kind", "kind": ALL}, "className"),
+    Output("inject-duration", "value"),
+    Output("inject-magnitude", "value"),
+    Output("inject-magnitude-row", "className"),
+    Output("inject-kind-help", "children"),
+    Input({"type": "kind", "kind": ALL}, "n_clicks"),
+    prevent_initial_call=True,
+)
+def pick_kind(_clicks):
+    """Choosing a type resets duration and magnitude to its defaults."""
+    kind = ctx.triggered_id["kind"]
+    d = KINDS[kind]
+    return (kind, ["kind-btn active" if k == kind else "kind-btn" for k in KINDS],
+            d["duration"], d["magnitude"], "field" if d["magnitude"] is not None else "field hidden",
+            KIND_HELP[kind])
+
+
+@callback(
+    Output("inject-preview", "figure"),
+    Output("inject-start", "children"),
+    Output("inject-error", "children"),
+    Output("inject-apply", "disabled"),
+    Output("inject-chan", "children"),
+    Input("drawer-open", "data"),
+    Input("playback-state", "data"),
+    Input("inject-kind", "data"),
+    Input("inject-lead", "value"),
+    Input("inject-duration", "value"),
+    Input("inject-magnitude", "value"),
+    Input("selected", "data"),
+    Input("injections", "data"),
+)
+def update_draft(is_open, state, kind, lead, duration, magnitude, chan, injections):
+    """Preview the draft injection on the selected channel; idle while the drawer is closed."""
+    if not is_open:
+        raise PreventUpdate
+    return *draft_view(chan, injections, state["cursor"], kind, lead, duration, magnitude), chan
 
 
 def alert_row(r):

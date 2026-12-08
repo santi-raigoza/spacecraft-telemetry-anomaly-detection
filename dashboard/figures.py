@@ -12,6 +12,7 @@ OK = "#3ecfb2"
 AMBER = "rgba(232, 179, 57, {a})"
 RED = "rgba(229, 72, 77, {a})"
 FONT = "Barlow, system-ui, sans-serif"
+VIOLET = "rgba(169, 139, 255, {a})"  # injected anomalies
 
 
 def base_layout(**kw):
@@ -161,4 +162,26 @@ def gauge_figure(data, cursor):
     ))
     fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", font=dict(family=FONT, color=TEXT),
                       margin=dict(l=26, r=26, t=22, b=0))
+    return fig
+
+
+def preview_figure(base, injected, lo, hi, segment):
+    """Steps lo..hi before (muted) and after (violet) a draft injection over `segment`."""
+    x = np.arange(lo, hi + 1)
+    both = np.r_[base[lo:hi + 1], injected[lo:hi + 1]]
+    y0, y1 = y_limits(both)
+    fig = go.Figure(layout=base_layout(
+        xaxis_range=[lo - 0.5, hi + 0.5], yaxis_range=[y0, y1], margin=dict(l=36, r=8, t=6, b=26),
+        yaxis=dict(base_layout()["yaxis"], nticks=4), xaxis=dict(base_layout()["xaxis"], nticks=5)))
+    if segment:
+        s, e = segment
+        fig.add_shape(type="rect", x0=s - 0.5, x1=e + 0.5, yref="paper", y0=0, y1=1, layer="below",
+                      line=dict(width=1, color=VIOLET.format(a=0.5)), fillcolor=VIOLET.format(a=0.12))
+    fig.add_trace(go.Scatter(x=x, y=base[lo:hi + 1], mode="lines", line=dict(color=MUTED, width=1.2),
+                             hovertemplate="Step %{x}<br>Original %{y:.3f}<extra></extra>"))
+    if segment:  # injected values only where they differ, joined to the original at each end
+        a, b = max(lo, segment[0] - 1), min(hi, segment[1] + 1)
+        fig.add_trace(go.Scatter(x=np.arange(a, b + 1), y=injected[a:b + 1], mode="lines",
+                                 line=dict(color=VIOLET.format(a=1), width=1.6),
+                                 hovertemplate="Step %{x}<br>Injected %{y:.3f}<extra></extra>"))
     return fig
