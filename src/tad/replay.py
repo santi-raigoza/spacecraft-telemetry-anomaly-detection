@@ -73,6 +73,20 @@ def status_at(score, threshold, i, warn_frac=WARN_FRAC):
     return "amber" if s >= warn_frac * threshold else "green"
 
 
+STATUS_RANK = ["none", "green", "amber", "red"]  # least to most severe
+
+
+def channel_status(d, cursor):
+    """A prepared channel's status at the cursor, clamped to the channel's length."""
+    return status_at(d["score"], d["threshold"], min(cursor, len(d["score"]) - 1))
+
+
+def overall_status(loaded, cursor):
+    """The worst status across loaded channels; 'none' if there are none or none has a score."""
+    return max((channel_status(d, cursor) for d in loaded.values()),
+               key=STATUS_RANK.index, default="none")
+
+
 def alerts_until(alerts, score, i):
     """Alert runs within steps 0..i, with peak score; a run still on at step i is ongoing."""
     rows = []

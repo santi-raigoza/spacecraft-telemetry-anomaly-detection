@@ -5,12 +5,23 @@ from tad.data import ARCHIVE, label_mask, load_labels
 from tad.metrics import event_metrics
 from tad.replay import (MODEL_DIR, advance, alert_log, alerts_until, channel_catalog,
                         channel_groups,
-                        clip_segments, f_beta, prepare_channel, running_metrics, status_at, view_window)
+                        clip_segments, f_beta, overall_status, prepare_channel, running_metrics,
+                        status_at, view_window)
 
 
 def test_status_at_levels():
     score = np.array([np.nan, 1.0, 8.0, 10.0, 11.0])
     assert [status_at(score, 10.0, i) for i in range(5)] == ["none", "green", "amber", "amber", "red"]
+
+
+def test_overall_status_is_worst_live_channel():
+    loaded = {"a": {"score": np.array([np.nan, 1.0, 1.0, 11.0]), "threshold": 10.0},
+              "b": {"score": np.array([np.nan, np.nan, 9.0]), "threshold": 10.0}}
+    assert overall_status(loaded, 0) == "none"
+    assert overall_status(loaded, 1) == "green"  # b has no score yet
+    assert overall_status(loaded, 2) == "amber"
+    assert overall_status(loaded, 3) == "red"  # b's cursor clamps to its last step
+    assert overall_status({}, 5) == "none"
 
 
 def test_alerts_until_cuts_runs_at_step():

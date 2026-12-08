@@ -7,7 +7,7 @@ from fetch_models import MODELS
 from figures import gauge_figure, score_figure, telemetry_figure
 from tad.metrics import alert_segments
 from tad.replay import (WARN_FRAC, advance, alert_log, channel_catalog, channel_groups,
-                        prepare_channel, running_metrics, status_at)
+                        channel_status, overall_status, prepare_channel, running_metrics)
 
 LABELS = load_labels()
 CATALOG = channel_catalog(LABELS)
@@ -61,7 +61,8 @@ header = html.Header(className="topbar", children=[
     ]),
 ])
 
-STATUS_WORDS = {"none": "No score", "green": "Nominal", "amber": "Warning", "red": "Alert"}
+STATUS_WORDS = {"none": "No score", "green": "Normal", "amber": "Warning", "red": "Anomaly"}
+HEADER_WORDS = {**STATUS_WORDS, "none": "Waiting for data"}
 
 
 def viewer_src(spacecraft):
@@ -328,8 +329,7 @@ def update_channel_lights(state, selected, ids):
     """Each live channel's light at the cursor (clamped to that channel's length)."""
     classes = []
     for chan in (i["chan"] for i in ids):
-        d = LOADED[chan]
-        status = status_at(d["score"], d["threshold"], min(state["cursor"], len(d["score"]) - 1))
+        status = channel_status(LOADED[chan], state["cursor"])
         classes.append(f"chan-tile status-{status}" + (" selected" if chan == selected else ""))
     return classes
 
@@ -369,9 +369,20 @@ def show_selected(chan):
 )
 def update_craft_status(state, chan):
     """Glow and badge colour follow the selected channel's status at the cursor."""
-    d = LOADED[chan]
-    status = status_at(d["score"], d["threshold"], min(state["cursor"], len(d["score"]) - 1))
+    status = channel_status(LOADED[chan], state["cursor"])
     return (f"craft-stage status-{status}", f"craft-badge status-{status}", STATUS_WORDS[status])
+
+
+@callback(
+    Output("header-status", "className"),
+    Output("header-status", "children"),
+    Input("playback-state", "data"),
+)
+def update_header_status(state):
+    """The header pill shows the worst status across every live channel, not just the selected one."""
+    status = overall_status(LOADED, state["cursor"])
+    return (f"status-pill status-{status}",
+            [html.Span(className="dot"), html.Span(HEADER_WORDS[status])])
 
 
 @callback(
