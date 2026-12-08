@@ -295,10 +295,82 @@ html, body {
   font-weight: 600;
 }
 
-/* Channel grid */
+/* Channel grid: grouped by spacecraft, live channels first, the rest greyed */
 .status-grid {
   flex: 1;
+  min-height: 0;
+  contain: size;  /* scroll inside the panel; never grow the grid row */
   overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-right: 4px;
+}
+
+.chan-group-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 8px;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.chan-group-name {
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}
+
+.chan-subhead {
+  margin: 10px 0 6px;
+  font-size: 0.75rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--faint);
+}
+
+.chan-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.chan-tile {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 5px 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--panel-raised);
+  font: inherit;
+  font-size: 0.85rem;
+  font-weight: 600;
+}
+
+button.chan-tile { cursor: pointer; }
+button.chan-tile:hover { border-color: var(--muted); }
+.chan-tile span:last-child { color: var(--text); }
+
+.chan-tile .dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.chan-tile.status-red .dot { box-shadow: 0 0 8px currentColor; }
+.chan-tile.selected { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
+
+.chan-tile.off {
+  min-width: 46px;
+  justify-content: center;
+  padding: 3px 6px;
+  background: transparent;
+  border-color: #22262c;
+  color: var(--faint);
+  font-weight: 500;
+  font-size: 0.78rem;
 }
 
 /* Score */

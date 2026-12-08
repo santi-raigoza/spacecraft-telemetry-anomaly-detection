@@ -1,17 +1,18 @@
 """Mission-control replay dashboard. Run: uv run python dashboard/app.py"""
-from dash import ALL, Dash, Input, Output, State, callback, ctx, dcc, html
+from dash import ALL, Dash, Input, Output, State, callback, ctx, dcc, html, no_update
 
 from tad.data import load_labels
 from figures import gauge_figure, score_figure, telemetry_figure
 from tad.metrics import alert_segments
-from tad.replay import WARN_FRAC, advance, channel_catalog, prepare_channel
+from tad.replay import WARN_FRAC, advance, channel_catalog, channel_groups, prepare_channel, status_at
 
 LABELS = load_labels()
 CATALOG = channel_catalog(LABELS)
 LIVE = CATALOG[CATALOG.model_path.notna()]
+LOADED = {chan: prepare_channel(chan, LABELS, path) for chan, path in LIVE.model_path.items()}
 CHANNEL = LIVE.index[0]
 MISSION = LIVE.loc[CHANNEL, "spacecraft"]
-DATA = prepare_channel(CHANNEL, LABELS, LIVE.loc[CHANNEL, "model_path"])
+DATA = LOADED[CHANNEL]
 N = len(DATA["signal"])
 
 SPEEDS = [1, 5, 20, 50]  # steps per tick
@@ -61,7 +62,7 @@ craft = html.Section(className="craft", children=[
     html.Div(id="craft-view", className="craft-stage",
              children=empty("Spacecraft model loads here")),
     html.Div(className="craft-caption", children=[
-        html.Span(MISSION, className="craft-name"),
+        html.Span(MISSION, id="craft-name", className="craft-name"),
         html.Span(CHANNEL, id="craft-channel", className="craft-badge status-none"),
     ]),
 ])
@@ -82,8 +83,30 @@ telemetry = panel(
     ]),
 )
 
-status_grid = panel("Channels", html.Div(id="status-grid", className="status-grid"),
-                    cls="channels", note=f"{len(LIVE)} of {len(CATALOG)} live")
+def chan_tile(chan, live):
+    """A live channel is a button with a status light; the rest are greyed, not clickable."""
+    if not live:
+        return html.Span(chan, className="chan-tile off", title=f"{chan}: no model")
+    return html.Button([html.Span(className="dot"), html.Span(chan)], n_clicks=0,
+                       id={"type": "chan", "chan": chan}, title=f"{chan}: select",
+                       className="chan-tile status-none")
+
+
+def chan_group(craft, live, off):
+    return html.Div(className="chan-group", children=[
+        html.Div([html.Span(craft, className="chan-group-name"),
+                  html.Span(f"{len(live)} of {len(live) + len(off)} live", className="label")],
+                 className="chan-group-head"),
+        html.Div([chan_tile(c, True) for c in live], className="chan-tiles"),
+        html.Div("No model", className="chan-subhead label"),
+        html.Div([chan_tile(c, False) for c in off], className="chan-tiles"),
+    ])
+
+
+status_grid = panel("Channels", html.Div(
+    [chan_group(*g) for g in channel_groups(CATALOG)] + [dcc.Store(id="selected", data=CHANNEL)],
+    id="status-grid", className="status-grid",
+), cls="channels", note=f"{len(LIVE)} of {len(CATALOG)} live")
 
 score = panel("Anomaly score", html.Div(className="score-body", children=[
     dcc.Graph(id="score-graph", className="graph", config=GRAPH_CONFIG,
@@ -204,6 +227,45 @@ def update_telemetry(state, label_clicks):
 )
 def update_score(state):
     return score_figure(DATA, state["cursor"]), gauge_figure(DATA, state["cursor"])
+
+
+@callback(
+    Output({"type": "chan", "chan": ALL}, "className"),
+    Input("playback-state", "data"),
+    Input("selected", "data"),
+    State({"type": "chan", "chan": ALL}, "id"),
+)
+def update_channel_lights(state, selected, ids):
+    """Each live channel's light at the cursor (clamped to that channel's length)."""
+    classes = []
+    for chan in (i["chan"] for i in ids):
+        d = LOADED[chan]
+        status = status_at(d["score"], d["threshold"], min(state["cursor"], len(d["score"]) - 1))
+        classes.append(f"chan-tile status-{status}" + (" selected" if chan == selected else ""))
+    return classes
+
+
+@callback(
+    Output("selected", "data"),
+    Input({"type": "chan", "chan": ALL}, "n_clicks"),
+    prevent_initial_call=True,
+)
+def select_channel(clicks):
+    if not any(clicks):
+        return no_update
+    return ctx.triggered_id["chan"]
+
+
+@callback(
+    Output("header-channel", "children"),
+    Output("header-mission", "children"),
+    Output("craft-channel", "children"),
+    Output("craft-name", "children"),
+    Input("selected", "data"),
+)
+def show_selected(chan):
+    craft = LIVE.loc[chan, "spacecraft"]
+    return chan, craft, chan, craft
 
 
 if __name__ == "__main__":

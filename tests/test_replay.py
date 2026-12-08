@@ -3,8 +3,8 @@ import pytest
 
 from tad.data import ARCHIVE, label_mask, load_labels
 from tad.metrics import event_metrics
-from tad.replay import (MODEL_DIR, advance, alerts_until, channel_catalog, clip_segments,
-                        f_beta, prepare_channel, running_metrics, status_at, view_window)
+from tad.replay import (MODEL_DIR, advance, alerts_until, channel_catalog, channel_groups,
+                        clip_segments, f_beta, prepare_channel, running_metrics, status_at, view_window)
 
 
 def test_status_at_levels():
@@ -20,6 +20,18 @@ def test_alerts_until_cuts_runs_at_step():
     rows = alerts_until(alerts, score, 6)
     assert [(r["start"], r["end"], r["ongoing"]) for r in rows] == [(1, 3, False), (5, 6, True)]
     assert rows[0]["peak"] == 9.0
+
+
+def test_channel_groups_split_live_and_sort():
+    import pandas as pd
+    catalog = pd.DataFrame(
+        {"spacecraft": ["SMAP", "SMAP", "MSL", "SMAP", "MSL", "SMAP"],
+         "model_path": ["p1.joblib", None, None, None, "c1.joblib", None]},
+        index=["P-1", "A-10", "M-1", "A-2", "C-1", "B-1"])
+    assert channel_groups(catalog) == [
+        ("SMAP", ["P-1"], ["A-2", "A-10", "B-1"]),
+        ("MSL", ["C-1"], ["M-1"]),
+    ]
 
 
 def test_advance_tick_moves_by_speed_and_stops_at_end():

@@ -37,6 +37,20 @@ def channel_catalog(labels, model_dir=MODEL_DIR):
                         index=labels.index)
 
 
+def channel_groups(catalog):
+    """[(spacecraft, live, no_model)] in catalog order of spacecraft; channel names sorted
+    by subsystem letter, then number (A-2 before A-10)."""
+    def key(chan):
+        letter, _, num = chan.partition("-")
+        return letter, int(num) if num.isdigit() else 0
+
+    groups = []
+    for craft, rows in catalog.groupby("spacecraft", sort=False):
+        live = rows.model_path.notna()
+        groups.append((craft, sorted(rows.index[live], key=key), sorted(rows.index[~live], key=key)))
+    return groups
+
+
 def prepare_channel(chan, labels, model_path, archive=ARCHIVE):
     """Everything the dashboard replays for one channel."""
     bundle = load_bundle(model_path)
