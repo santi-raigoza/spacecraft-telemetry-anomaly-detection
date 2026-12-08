@@ -1,8 +1,24 @@
+import numpy as np
 import pytest
 
 from tad.data import ARCHIVE, load_labels
 from tad.metrics import event_metrics
-from tad.replay import MODEL_DIR, channel_catalog, prepare_channel
+from tad.replay import MODEL_DIR, alerts_until, channel_catalog, prepare_channel, status_at
+
+
+def test_status_at_levels():
+    score = np.array([np.nan, 1.0, 8.0, 10.0, 11.0])
+    assert [status_at(score, 10.0, i) for i in range(5)] == ["none", "green", "amber", "amber", "red"]
+
+
+def test_alerts_until_cuts_runs_at_step():
+    alerts = np.array([0, 1, 1, 1, 0, 1, 1], dtype=bool)
+    score = np.array([0, 5, 9, 7, 0, 4, 6], dtype=float)
+    rows = alerts_until(alerts, score, 2)
+    assert rows == [{"start": 1, "end": 2, "ongoing": True, "peak": 9.0}]
+    rows = alerts_until(alerts, score, 6)
+    assert [(r["start"], r["end"], r["ongoing"]) for r in rows] == [(1, 3, False), (5, 6, True)]
+    assert rows[0]["peak"] == 9.0
 
 
 P1_MODEL = MODEL_DIR / "P-1_summary_kmeans.joblib"

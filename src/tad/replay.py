@@ -2,13 +2,16 @@
 from pathlib import Path
 
 import joblib
+import numpy as np
 import pandas as pd
 
 from tad.data import ARCHIVE, label_mask, load_channel
 from tad.features import FEATURE_SETS
+from tad.metrics import alert_segments
 from tad.windows import full_length
 
 MODEL_DIR = ARCHIVE.parent / "models"
+WARN_FRAC = 0.8  # amber from this fraction of the threshold
 
 
 def load_bundle(path):
@@ -43,3 +46,22 @@ def prepare_channel(chan, labels, model_path, archive=ARCHIVE):
             "score": score, "alerts": alerts, "threshold": float(bundle["threshold"]),
             "sequences": sequences, "classes": labels.loc[chan, "classes"],
             "y": label_mask(len(test), sequences), "bundle": bundle}
+
+
+def status_at(score, threshold, i, warn_frac=WARN_FRAC):
+    """'none' before the first score, else 'red' above threshold, 'amber' near it, 'green'."""
+    s = score[i]
+    if np.isnan(s):
+        return "none"
+    if s > threshold:
+        return "red"
+    return "amber" if s >= warn_frac * threshold else "green"
+
+
+def alerts_until(alerts, score, i):
+    """Alert runs within steps 0..i, with peak score; a run still on at step i is ongoing."""
+    rows = []
+    for s, e in alert_segments(alerts[:i + 1]):
+        rows.append({"start": int(s), "end": int(e), "ongoing": bool(e == i),
+                     "peak": float(np.nanmax(score[s:e + 1]))})
+    return rows
