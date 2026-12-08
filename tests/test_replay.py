@@ -3,7 +3,8 @@ import pytest
 
 from tad.data import ARCHIVE, label_mask, load_labels
 from tad.metrics import event_metrics
-from tad.replay import (MODEL_DIR, advance, alerts_until, channel_catalog, channel_groups,
+from tad.replay import (MODEL_DIR, advance, alert_log, alerts_until, channel_catalog,
+                        channel_groups,
                         clip_segments, f_beta, prepare_channel, running_metrics, status_at, view_window)
 
 
@@ -32,6 +33,24 @@ def test_channel_groups_split_live_and_sort():
         ("SMAP", ["P-1"], ["A-2", "A-10", "B-1"]),
         ("MSL", ["C-1"], ["M-1"]),
     ]
+
+
+def test_alert_log_newest_first_with_acks():
+    loaded = {
+        "A-1": {"alerts": np.array([1, 1, 0, 0, 1, 1], dtype=bool),
+                "score": np.array([5, 7, 0, 0, 6, 9], dtype=float)},
+        "B-1": {"alerts": np.array([0, 0, 1, 0], dtype=bool),
+                "score": np.array([0, 0, 4, 0], dtype=float)},
+    }
+    rows = alert_log(loaded, 4, acked=["A-1:0"])
+    assert [(r["key"], r["end"], r["ongoing"], r["acked"]) for r in rows] == [
+        ("A-1:4", 4, True, False), ("B-1:2", 2, False, False), ("A-1:0", 1, False, True)]
+    assert rows[-1]["peak"] == 7.0
+
+    rows = alert_log(loaded, 99)  # past B-1's end: clamped, B-1's run is closed
+    assert [(r["key"], r["end"], r["ongoing"]) for r in rows] == [
+        ("A-1:4", 5, True), ("B-1:2", 2, False), ("A-1:0", 1, False)]
+    assert [(r["key"], r["ongoing"]) for r in alert_log(loaded, 0)] == [("A-1:0", True)]
 
 
 def test_advance_tick_moves_by_speed_and_stops_at_end():

@@ -4,7 +4,7 @@ from dash import ALL, Dash, Input, Output, State, callback, ctx, dcc, html, no_u
 from tad.data import load_labels
 from figures import gauge_figure, score_figure, telemetry_figure
 from tad.metrics import alert_segments
-from tad.replay import WARN_FRAC, advance, channel_catalog, channel_groups, prepare_channel, status_at
+from tad.replay import WARN_FRAC, advance, alert_log, channel_catalog, channel_groups, prepare_channel, status_at
 
 LABELS = load_labels()
 CATALOG = channel_catalog(LABELS)
@@ -118,8 +118,13 @@ score = panel("Anomaly score", html.Div(className="score-body", children=[
     html.Span([html.I(className="swatch alert-band"), "Alert"]),
 ]))
 
-alert_log = panel("Alert log", html.Div(id="alert-log", className="alert-log",
-                                        children=empty("No alerts yet")), cls="alerts")
+alerts_panel = panel("Alert log", html.Div(className="alert-log", children=[
+    html.Div(className="alert-row alert-head", children=[
+        html.Span("Channel"), html.Span("Start"), html.Span("End"), html.Span("Peak"), html.Span()]),
+    html.Div(id="alert-rows", className="alert-rows", children=empty("No alerts yet")),
+    dcc.Store(id="acked", data=[]),
+]), cls="alerts", note=html.Button("Acknowledge all", id="ack-all", n_clicks=0,
+                                   className="ack-all", disabled=True))
 
 def clock_text(cursor):
     return f"T+ {cursor:05d}"
@@ -170,7 +175,7 @@ footer = html.Footer(className="footbar", children=[
 
 app.layout = html.Div(className="shell", children=[
     header,
-    html.Main(className="grid", children=[craft, telemetry, status_grid, score, alert_log]),
+    html.Main(className="grid", children=[craft, telemetry, status_grid, score, alerts_panel]),
     footer,
 ])
 
@@ -266,6 +271,57 @@ def select_channel(clicks):
 def show_selected(chan):
     craft = LIVE.loc[chan, "spacecraft"]
     return chan, craft, chan, craft
+
+
+def alert_row(r):
+    end = "ongoing" if r["ongoing"] else f"{r['end']:05d}"
+    ack = (html.Span("Ack'd", className="ack-done") if r["acked"] else
+           html.Button("Ack", id={"type": "ack", "key": r["key"]}, n_clicks=0, className="ack-btn",
+                       title="Acknowledge this alert"))
+    cls = "alert-row" + (" acked" if r["acked"] else " unacked") + (" ongoing" if r["ongoing"] else "")
+    return html.Div(className=cls, children=[
+        html.Span([html.I(className="dot"), r["chan"]], className="alert-chan"),
+        html.Span(f"{r['start']:05d}"),
+        html.Span(end, className="alert-end"),
+        html.Span(f"{r['peak']:.2f}"),
+        ack,
+    ])
+
+
+@callback(
+    Output("alert-rows", "children"),
+    Output("header-alerts", "children"),
+    Output("header-alerts", "className"),
+    Output("ack-all", "disabled"),
+    Input("playback-state", "data"),
+    Input("acked", "data"),
+)
+def update_alert_log(state, acked):
+    """One row per alert run up to the cursor; unacknowledged ones feed the header bell."""
+    rows = alert_log(LOADED, state["cursor"], acked)
+    open_count = sum(not r["acked"] for r in rows)
+    body = [alert_row(r) for r in rows] if rows else empty("No alerts yet")
+    return (body, str(open_count), "bell-count active" if open_count else "bell-count",
+            open_count == 0)
+
+
+@callback(
+    Output("acked", "data"),
+    Input({"type": "ack", "key": ALL}, "n_clicks"),
+    Input("ack-all", "n_clicks"),
+    State("acked", "data"),
+    State("playback-state", "data"),
+    prevent_initial_call=True,
+)
+def acknowledge(_rows, _all, acked, state):
+    """Acknowledgements persist across scrubbing: a row is keyed by channel and start step."""
+    if not ctx.triggered or not ctx.triggered[0]["value"]:
+        return no_update  # new Ack buttons appearing, not a click
+    if ctx.triggered_id == "ack-all":
+        keys = [r["key"] for r in alert_log(LOADED, state["cursor"])]
+    else:
+        keys = [ctx.triggered_id["key"]]
+    return sorted(set(acked) | set(keys))
 
 
 if __name__ == "__main__":

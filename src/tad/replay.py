@@ -82,6 +82,22 @@ def alerts_until(alerts, score, i):
     return rows
 
 
+def alert_log(loaded, cursor, acked=()):
+    """Alert runs of every loaded channel up to the cursor, newest first.
+
+    `loaded` maps channel -> prepared data; the cursor is clamped to each channel's length.
+    Each row gets a stable `key` ("chan:start") and whether it is in `acked`.
+    """
+    acked = set(acked)
+    rows = []
+    for chan, d in loaded.items():
+        i = min(cursor, len(d["score"]) - 1)
+        for r in alerts_until(d["alerts"], d["score"], i):
+            key = f"{chan}:{r['start']}"
+            rows.append({"chan": chan, "key": key, "acked": key in acked, **r})
+    return sorted(rows, key=lambda r: (r["start"], r["chan"]), reverse=True)
+
+
 def view_window(cursor, view=VIEW):
     """(lo, hi) x-range of a scrolling panel: the first `view` steps until the cursor fills
     them, then the last `view` steps up to the cursor."""
