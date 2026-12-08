@@ -2,7 +2,7 @@
 import numpy as np
 import plotly.graph_objects as go
 
-from tad.replay import alerts_until, clip_segments, view_window
+from tad.replay import WARN_FRAC, alerts_until, clip_segments, status_at, view_window
 
 # Theme colours, matching assets/style.css
 TEXT = "#e9ebee"
@@ -79,4 +79,86 @@ def telemetry_figure(data, cursor, show_labels=True):
         customdata=[[r["end"], "ongoing" if r["ongoing"] else "", r["peak"]] for r in starts],
         hovertemplate="Alert from step %{x}<br>to %{customdata[0]} %{customdata[1]}"
                       "<br>Peak score %{customdata[2]:.3f}<extra></extra>"))
+    return fig
+
+
+STATUS_COLOURS = {"none": "#4a5058", "green": OK, "amber": AMBER.format(a=1), "red": RED.format(a=1)}
+
+
+def score_limits(score, threshold):
+    """Log-axis range covering the whole channel's scores and the threshold zone, padded."""
+    lo = min(float(np.nanmin(score)), WARN_FRAC * threshold)
+    hi = max(float(np.nanmax(score)), threshold)
+    return np.log10(lo) - 0.15, np.log10(hi) + 0.15
+
+
+def score_figure(data, cursor):
+    """Anomaly score over the scrolling window on a log axis, with the threshold zones."""
+    score, thr = data["score"], data["threshold"]
+    lo, hi = view_window(cursor)
+    ly0, ly1 = score_limits(score, thr)
+    y0, y1 = 10 ** ly0, 10 ** ly1
+    x0, x1 = lo - 0.5, hi + 0.5
+    fig = go.Figure(layout=base_layout(
+        xaxis_range=[x0, x1], yaxis=dict(base_layout()["yaxis"], type="log", range=[ly0, ly1], dtick=1),
+        margin=dict(l=40, r=8, t=8, b=32)))
+
+    # Amber warning band from WARN_FRAC·thr, red hatched alert zone above the threshold.
+    fig.add_shape(type="rect", xref="paper", x0=0, x1=1, y0=WARN_FRAC * thr, y1=thr,
+                  layer="below", line_width=0, fillcolor=AMBER.format(a=0.18))
+    fig.add_trace(go.Scatter(
+        x=[x0, x1, x1, x0, x0], y=[thr, thr, y1, y1, thr], mode="lines", fill="toself",
+        hoverinfo="skip", line_width=0, fillcolor=RED.format(a=0.04),
+        fillpattern=dict(shape="/", fgcolor=RED.format(a=0.3), bgcolor="rgba(0,0,0,0)",
+                         size=7, solidity=0.12)))
+
+    # Alert runs as faint red columns, lined up with the telemetry panel's bands.
+    runs = alerts_until(data["alerts"], score, cursor)
+    xs, ys = band_polygons(clip_segments([(r["start"], r["end"]) for r in runs], lo, cursor), y0, y1)
+    fig.add_trace(go.Scatter(x=xs, y=ys, mode="lines", fill="toself", hoverinfo="skip",
+                             line=dict(width=1, color=RED.format(a=0.45)),
+                             fillcolor=RED.format(a=0.1)))
+
+    fig.add_shape(type="line", xref="paper", x0=0, x1=1, y0=thr, y1=thr,
+                  line=dict(color=RED.format(a=0.9), width=1.2, dash="dot"))
+    fig.add_annotation(xref="paper", x=0, y=np.log10(thr), text=f"threshold {thr:.2f}",
+                       showarrow=False, xanchor="left", yanchor="bottom",
+                       font=dict(size=11, color=RED.format(a=0.9)))
+
+    x = np.arange(lo, cursor + 1)
+    fig.add_trace(go.Scatter(
+        x=x, y=score[lo:cursor + 1], mode="lines", line=dict(color=OK, width=1.4),
+        hovertemplate="Step %{x}<br>Score %{y:.3f}<extra></extra>"))
+
+    status = status_at(score, thr, cursor)
+    if status != "none":
+        fig.add_trace(go.Scatter(
+            x=[cursor], y=[score[cursor]], mode="markers", hoverinfo="skip",
+            marker=dict(size=8, color=STATUS_COLOURS[status], line=dict(width=1.5, color="#111317"))))
+    return fig
+
+
+def gauge_figure(data, cursor):
+    """Current score on a gauge running to 2·threshold; the number shows the true score."""
+    score, thr = data["score"], data["threshold"]
+    status = status_at(score, thr, cursor)
+    value = None if status == "none" else float(score[cursor])
+    colour = STATUS_COLOURS[status]
+    top = 2 * thr
+    fig = go.Figure(go.Indicator(
+        mode="gauge+number", value=value,
+        number=dict(valueformat=".2f", font=dict(size=24, color=colour)),
+        gauge=dict(
+            shape="angular",
+            axis=dict(range=[0, top], tickvals=[0, thr, top], ticktext=["0", f"{thr:.1f}", f"{top:.0f}+"],
+                      tickfont=dict(color=MUTED, size=10), tickcolor=GRID, ticklen=4),
+            bar=dict(color=colour, thickness=0.3),
+            bgcolor="rgba(0,0,0,0)", borderwidth=0,
+            steps=[dict(range=[0, WARN_FRAC * thr], color="rgba(62, 207, 178, 0.10)"),
+                   dict(range=[WARN_FRAC * thr, thr], color=AMBER.format(a=0.25)),
+                   dict(range=[thr, top], color=RED.format(a=0.18))],
+            threshold=dict(line=dict(color=RED.format(a=1), width=2), thickness=0.9, value=thr)),
+    ))
+    fig.update_layout(paper_bgcolor="rgba(0,0,0,0)", font=dict(family=FONT, color=TEXT),
+                      margin=dict(l=26, r=26, t=22, b=0))
     return fig

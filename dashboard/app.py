@@ -2,9 +2,9 @@
 from dash import ALL, Dash, Input, Output, State, callback, ctx, dcc, html
 
 from tad.data import load_labels
-from figures import telemetry_figure
+from figures import gauge_figure, score_figure, telemetry_figure
 from tad.metrics import alert_segments
-from tad.replay import advance, channel_catalog, prepare_channel
+from tad.replay import WARN_FRAC, advance, channel_catalog, prepare_channel
 
 LABELS = load_labels()
 CATALOG = channel_catalog(LABELS)
@@ -86,9 +86,14 @@ status_grid = panel("Channels", html.Div(id="status-grid", className="status-gri
                     cls="channels", note=f"{len(LIVE)} of {len(CATALOG)} live")
 
 score = panel("Anomaly score", html.Div(className="score-body", children=[
-    empty("No score yet", id="score-graph"),
-    html.Div(id="score-gauge", className="gauge"),
-]), cls="score")
+    dcc.Graph(id="score-graph", className="graph", config=GRAPH_CONFIG,
+              figure=score_figure(DATA, START["cursor"])),
+    dcc.Graph(id="score-gauge", className="gauge", config=GRAPH_CONFIG,
+              figure=gauge_figure(DATA, START["cursor"])),
+]), cls="score", note=html.Div(className="legend", children=[
+    html.Span([html.I(className="swatch warn-band"), f"≥ {WARN_FRAC:.0%} of threshold"]),
+    html.Span([html.I(className="swatch alert-band"), "Alert"]),
+]))
 
 alert_log = panel("Alert log", html.Div(id="alert-log", className="alert-log",
                                         children=empty("No alerts yet")), cls="alerts")
@@ -190,6 +195,15 @@ def update_telemetry(state, label_clicks):
     return (telemetry_figure(DATA, state["cursor"], show_labels=show),
             "legend-toggle on" if show else "legend-toggle",
             "Hide labelled anomalies" if show else "Show labelled anomalies")
+
+
+@callback(
+    Output("score-graph", "figure"),
+    Output("score-gauge", "figure"),
+    Input("playback-state", "data"),
+)
+def update_score(state):
+    return score_figure(DATA, state["cursor"]), gauge_figure(DATA, state["cursor"])
 
 
 if __name__ == "__main__":

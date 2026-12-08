@@ -229,6 +229,7 @@ html, body {
 
 .swatch.line { height: 2px; background: var(--ok); }
 .swatch.label-band { background: rgba(232, 179, 57, 0.28); border: 1px solid rgba(232, 179, 57, 0.6); }
+.swatch.warn-band { background: rgba(232, 179, 57, 0.35); }
 .swatch.alert-band {
   background: repeating-linear-gradient(135deg, rgba(229, 72, 77, 0.55) 0 2px, transparent 2px 5px);
   border: 1px solid rgba(229, 72, 77, 0.7);
@@ -303,15 +304,18 @@ html, body {
 /* Score */
 .score-body {
   flex: 1;
-  display: grid;
-  grid-template-columns: 1fr 130px;
-  gap: 16px;
+  display: flex;
+  gap: 8px;
   min-height: 0;
 }
 
+.score-body .graph { min-width: 0; }
+
 .gauge {
-  border: 1px dashed var(--line);
-  border-radius: var(--radius);
+  flex: none;
+  align-self: center;
+  width: 170px;
+  height: 150px;
 }
 
 /* Alert log */
